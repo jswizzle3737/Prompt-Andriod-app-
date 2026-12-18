@@ -523,7 +523,7 @@ fun FullScreenDiffDialog(
     originalText: String,
     optimizedText: String,
     subtitle: String,
-    initialMode: DiffViewMode = DiffViewMode.SIDE_BY_SIDE,
+    initialMode: DiffViewMode = DiffViewMode.INLINE,
     originalScore: Int? = null,
     optimizedScore: Int? = null,
     onCopyOriginal: () -> Unit,
@@ -534,7 +534,7 @@ fun FullScreenDiffDialog(
 ) {
     val ext = LocalExtendedColors.current
     var modalMode by remember(initialMode) {
-        mutableStateOf(if (initialMode == DiffViewMode.FINAL) DiffViewMode.SIDE_BY_SIDE else initialMode)
+        mutableStateOf(if (initialMode == DiffViewMode.FINAL) DiffViewMode.INLINE else initialMode)
     }
 
     val diffSegments = remember(originalText, optimizedText) {
