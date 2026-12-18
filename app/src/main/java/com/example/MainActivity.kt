@@ -26,6 +26,7 @@ import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Bookmarks
 import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -50,6 +51,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -75,10 +77,14 @@ import androidx.navigation.compose.rememberNavController
 import com.example.data.PromptRepository
 import com.example.firebase.FirestoreSyncRepository
 import com.example.firebase.authStateFlow
+import com.example.firebase.configureAppCheck
 import com.example.firebase.signOutFromGoogle
 import com.example.model.AppSettings
 import com.example.model.EngineType
 import com.example.ui.components.HistoryDialog
+import com.example.ui.components.OnboardingGuideDialog
+import com.example.ui.components.PromptAnalyticsDialog
+import com.example.ui.components.StarterPacksDialog
 import com.example.ui.components.ThemePickerDialog
 import com.example.ui.components.ThemeSwatchDots
 import com.example.ui.components.copyToClipboard
@@ -95,6 +101,7 @@ import com.example.viewmodel.AppViewModel
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.Serializable
 
@@ -128,11 +135,13 @@ private data class IncomingSharePayload(
 class MainActivity : ComponentActivity() {
 
     private val incomingShareFlow = MutableStateFlow<IncomingSharePayload?>(null)
+    private val shortcutRouteFlow = MutableStateFlow<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        configureAppCheck(this, intent)
         enableEdgeToEdge()
-        captureIncomingShareIntent(intent)
+        captureIncomingIntent(intent)
 
         setContent {
             val auth = remember { Firebase.auth }
@@ -144,6 +153,7 @@ class MainActivity : ComponentActivity() {
                 .collectAsStateWithLifecycle(initialValue = AppSettings())
 
             val pendingShare by incomingShareFlow.collectAsStateWithLifecycle()
+            val pendingShortcut by shortcutRouteFlow.collectAsStateWithLifecycle()
 
             PromptOptimizerTheme(themeId = preAuthSettings.themeId) {
                 val user = currentUser
@@ -156,7 +166,9 @@ class MainActivity : ComponentActivity() {
                             currentUserId = user.uid,
                             userEmail = user.email,
                             incomingShare = pendingShare,
-                            onConsumeIncomingShare = { incomingShareFlow.value = null }
+                            onConsumeIncomingShare = { incomingShareFlow.value = null },
+                            shortcutRoute = pendingShortcut,
+                            onConsumeShortcutRoute = { shortcutRouteFlow.value = null }
                         )
                     }
                 }
@@ -166,17 +178,26 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        captureIncomingShareIntent(intent)
+        captureIncomingIntent(intent)
     }
 
-    private fun captureIncomingShareIntent(intent: Intent?) {
-        if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
-            val shared = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
-            val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT)?.trim().orEmpty()
-            if (shared.isNotEmpty()) {
-                incomingShareFlow.value = IncomingSharePayload(shared, subject)
+    private fun captureIncomingIntent(intent: Intent?) {
+        when (intent?.action) {
+            Intent.ACTION_SEND -> if (intent.type == "text/plain") {
+                val shared = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
+                val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT)?.trim().orEmpty()
+                if (shared.isNotEmpty()) {
+                    incomingShareFlow.value = IncomingSharePayload(shared, subject)
+                }
             }
+            ACTION_OPEN_STUDIO -> shortcutRouteFlow.value = AppViewModel.ROUTE_STUDIO
+            ACTION_OPEN_EMAIL -> shortcutRouteFlow.value = AppViewModel.ROUTE_EMAIL
         }
+    }
+
+    companion object {
+        private const val ACTION_OPEN_STUDIO = "com.example.action.OPEN_STUDIO"
+        private const val ACTION_OPEN_EMAIL = "com.example.action.OPEN_EMAIL"
     }
 }
 
@@ -186,7 +207,9 @@ private fun AuthenticatedPromptOptimizerShell(
     currentUserId: String,
     userEmail: String?,
     incomingShare: IncomingSharePayload?,
-    onConsumeIncomingShare: () -> Unit
+    onConsumeIncomingShare: () -> Unit,
+    shortcutRoute: String?,
+    onConsumeShortcutRoute: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -235,9 +258,25 @@ private fun AuthenticatedPromptOptimizerShell(
     val smartShareBanner by viewModel.smartShareBanner.collectAsStateWithLifecycle()
     val pendingNavRoute by viewModel.pendingNavRoute.collectAsStateWithLifecycle()
     val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
+    val analytics by viewModel.analytics.collectAsStateWithLifecycle()
 
     var showThemePicker by remember { mutableStateOf(false) }
     var showHistory by remember { mutableStateOf(false) }
+    var showStarterPacks by remember { mutableStateOf(false) }
+    var showAnalytics by remember { mutableStateOf(false) }
+    var showOnboarding by remember { mutableStateOf(false) }
+    var checkedInitialOnboarding by remember(currentUserId) { mutableStateOf(false) }
+    val latestSettings by rememberUpdatedState(settings)
+
+    LaunchedEffect(currentUserId) {
+        if (!checkedInitialOnboarding) {
+            delay(450L)
+            checkedInitialOnboarding = true
+            if (!latestSettings.hasCompletedOnboarding) {
+                showOnboarding = true
+            }
+        }
+    }
 
     fun navigateToTab(route: Any) {
         navController.navigate(route) {
@@ -253,6 +292,12 @@ private fun AuthenticatedPromptOptimizerShell(
         val share = incomingShare ?: return@LaunchedEffect
         viewModel.handleIncomingShare(share.text, share.subject)
         onConsumeIncomingShare()
+    }
+
+    LaunchedEffect(shortcutRoute) {
+        val route = shortcutRoute ?: return@LaunchedEffect
+        viewModel.openRouteFromShortcut(route)
+        onConsumeShortcutRoute()
     }
 
     LaunchedEffect(pendingNavRoute) {
@@ -318,6 +363,16 @@ private fun AuthenticatedPromptOptimizerShell(
                         }
                     },
                     actions = {
+                        IconButton(
+                            onClick = { showAnalytics = true },
+                            modifier = Modifier.testTag("topbar_insights_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Insights,
+                                contentDescription = stringResource(R.string.cd_insights),
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
                         IconButton(
                             onClick = { showHistory = true },
                             modifier = Modifier.testTag("topbar_history_button")
@@ -418,6 +473,16 @@ private fun AuthenticatedPromptOptimizerShell(
                                 onSaveToLibrary = viewModel::saveCurrentToLibrary,
                                 onSwitchShareToEmail = viewModel::routeShareToEmail,
                                 onDismissShareBanner = viewModel::dismissSmartShare,
+                                onAppendVoiceText = viewModel::appendDictatedStudioDraft,
+                                onRequestClarify = viewModel::requestClarifyingQuestions,
+                                onSelectClarifyOption = viewModel::updateClarifySelection,
+                                onClarifyCustomAnswerChange = viewModel::updateClarifyCustomAnswer,
+                                onApplyClarifyAndOptimize = viewModel::applyClarifyAndOptimize,
+                                onDismissClarify = viewModel::dismissClarify,
+                                onGenerateVariants = viewModel::generateCompetingVariants,
+                                onUseVariant = viewModel::applyVariant,
+                                onDismissVariants = viewModel::clearVariants,
+                                onApplyTraitFix = viewModel::applyTraitFix,
                                 onToast = viewModel::showToast
                             )
                         }
@@ -440,6 +505,7 @@ private fun AuthenticatedPromptOptimizerShell(
                                     viewModel.loadTextIntoStudio(text)
                                     navigateToTab(StudioRoute)
                                 },
+                                onOpenStarterPacks = { showStarterPacks = true },
                                 onToast = viewModel::showToast
                             )
                         }
@@ -480,6 +546,7 @@ private fun AuthenticatedPromptOptimizerShell(
                                 onClear = viewModel::clearEmailWorkspace,
                                 onSwitchShareToStudio = viewModel::routeShareToStudio,
                                 onDismissShareBanner = viewModel::dismissSmartShare,
+                                onAppendVoiceNotes = viewModel::appendDictatedEmailNotes,
                                 onToast = viewModel::showToast
                             )
                         }
@@ -511,6 +578,8 @@ private fun AuthenticatedPromptOptimizerShell(
                                 onExportBackupJson = viewModel::exportBackupJson,
                                 onIsEncryptedBackup = viewModel::isEncryptedBackup,
                                 onImportBackupJson = viewModel::importBackupJson,
+                                onOpenInsights = { showAnalytics = true },
+                                onOpenOnboarding = { showOnboarding = true },
                                 onToast = viewModel::showToast
                             )
                         }
@@ -541,6 +610,39 @@ private fun AuthenticatedPromptOptimizerShell(
             },
             onClear = viewModel::clearHistory,
             onDismiss = { showHistory = false }
+        )
+    }
+
+    if (showStarterPacks) {
+        StarterPacksDialog(
+            onAddTemplate = viewModel::importStarterTemplate,
+            onAddPack = viewModel::importStarterPack,
+            onUseTemplateInStudio = { tpl ->
+                viewModel.loadTextIntoStudio(tpl.text)
+                navigateToTab(StudioRoute)
+            },
+            onDismiss = { showStarterPacks = false }
+        )
+    }
+
+    if (showAnalytics) {
+        PromptAnalyticsDialog(
+            summary = analytics,
+            onDismiss = { showAnalytics = false }
+        )
+    }
+
+    if (showOnboarding) {
+        OnboardingGuideDialog(
+            onOpenStarterPacks = {
+                viewModel.completeOnboarding()
+                showOnboarding = false
+                showStarterPacks = true
+            },
+            onDismiss = {
+                showOnboarding = false
+                viewModel.completeOnboarding()
+            }
         )
     }
 }

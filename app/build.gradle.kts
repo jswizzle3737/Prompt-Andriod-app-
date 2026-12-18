@@ -25,6 +25,28 @@ android {
             keyAlias = "androiddebugkey"
             keyPassword = "android"
         }
+        val releaseStorePath = System.getenv("RELEASE_KEYSTORE_PATH")
+            ?: System.getenv("KEYSTORE_FILE")
+            ?: (project.findProperty("RELEASE_STORE_FILE") as? String)
+            ?: "${rootDir}/release.keystore"
+        val releaseStoreFile = file(releaseStorePath)
+        if (releaseStoreFile.exists()) {
+            create("release") {
+                storeFile = releaseStoreFile
+                storePassword = System.getenv("RELEASE_KEYSTORE_PASSWORD")
+                    ?: System.getenv("KEYSTORE_PASSWORD")
+                    ?: (project.findProperty("RELEASE_STORE_PASSWORD") as? String)
+                    ?: ""
+                keyAlias = System.getenv("RELEASE_KEY_ALIAS")
+                    ?: System.getenv("KEY_ALIAS")
+                    ?: (project.findProperty("RELEASE_KEY_ALIAS") as? String)
+                    ?: ""
+                keyPassword = System.getenv("RELEASE_KEY_PASSWORD")
+                    ?: System.getenv("KEY_PASSWORD")
+                    ?: (project.findProperty("RELEASE_KEY_PASSWORD") as? String)
+                    ?: ""
+            }
+        }
     }
 
     buildTypes {
@@ -34,7 +56,9 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            signingConfig = signingConfigs.getByName("debugConfig")
+            signingConfigs.findByName("release")?.let {
+                signingConfig = it
+            }
         }
         debug {
             signingConfig = signingConfigs.getByName("debugConfig")
@@ -76,6 +100,9 @@ dependencies {
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.firestore)
     implementation(libs.firebase.auth)
+    implementation(libs.firebase.ai)
+    implementation(libs.firebase.appcheck.recaptcha)
+    implementation(libs.firebase.appcheck.debug)
     implementation(libs.androidx.credentials)
     implementation(libs.androidx.credentials.play.services)
     implementation(libs.googleid)

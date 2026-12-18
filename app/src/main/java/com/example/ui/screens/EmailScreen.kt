@@ -69,6 +69,7 @@ import com.example.model.EmailStylePreset
 import com.example.model.EngineType
 import com.example.model.SmartShareBanner
 import com.example.ui.components.SectionLabelRow
+import com.example.ui.components.VoiceDictationButton
 import com.example.ui.components.copyToClipboard
 import com.example.ui.components.sharePlainText
 import com.example.ui.theme.LocalExtendedColors
@@ -93,6 +94,7 @@ fun EmailScreen(
     onClear: () -> Unit,
     onSwitchShareToStudio: () -> Unit,
     onDismissShareBanner: () -> Unit,
+    onAppendVoiceNotes: (String) -> Unit,
     onToast: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -272,7 +274,18 @@ fun EmailScreen(
                             .testTag("email_incoming_input")
                     )
 
-                    Text("Reply Notes or Compose Brief", style = MaterialTheme.typography.titleSmall)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Reply Notes or Compose Brief", style = MaterialTheme.typography.titleSmall)
+                        VoiceDictationButton(
+                            onTextResult = onAppendVoiceNotes,
+                            onUnavailable = { onToast(context.getString(R.string.voice_unavailable)) },
+                            testTag = "email_voice_dictate_button"
+                        )
+                    }
                     OutlinedTextField(
                         value = state.notes,
                         onValueChange = onNotesChange,

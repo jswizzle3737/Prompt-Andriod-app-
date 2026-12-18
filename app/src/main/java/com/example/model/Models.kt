@@ -10,15 +10,16 @@ enum class EngineType(
     val fullLabel: String,
     val fullDesc: String
 ) {
+    FIREBASE_AI("firebase_ai", "Gemini AI", "Built-in · ready", "Built-in Gemini AI", "Zero setup · live Gemini via Firebase AI Logic"),
     OFFLINE("offline", "Offline", "No API required", "Offline frameworks", "No API required · instant local rules"),
     FREELMAPI("freellmapi", "FreeLLMAPI", "Local gateway", "FreeLLMAPI Gateway", "Local OpenAI-compatible server"),
     OPENROUTER("openrouter", "OpenRouter", "Your key", "OpenRouter", "Your API key · free models available"),
-    GEMINI("gemini", "Gemini", "Your key", "Google Gemini", "Your Gemini API key"),
+    GEMINI("gemini", "Gemini BYOK", "Your key", "Google Gemini (BYOK)", "Your own Gemini API key"),
     OPENAI("openai", "OpenAI", "Your key", "OpenAI", "Your OpenAI API key"),
     ANTHROPIC("anthropic", "Claude", "Your key", "Anthropic Claude", "Your Anthropic API key");
 
     companion object {
-        fun fromId(id: String): EngineType = entries.find { it.id == id } ?: OFFLINE
+        fun fromId(id: String): EngineType = entries.find { it.id == id } ?: FIREBASE_AI
     }
 }
 
@@ -208,7 +209,7 @@ data class ProviderSettings(
 @Serializable
 data class AppSettings(
     val themeId: String = "dark",
-    val engineId: String = EngineType.OFFLINE.id,
+    val engineId: String = EngineType.FIREBASE_AI.id,
     val defaultFrameworkId: String = "auto",
     val modeId: String = "auto",
     val intensityId: String = OptimizationIntensity.BALANCED.id,
@@ -219,6 +220,7 @@ data class AppSettings(
     val saveHistory: Boolean = true,
     val maskPiiBeforeSending: Boolean = true,
     val securePrivateMemoryScreen: Boolean = true,
+    val hasCompletedOnboarding: Boolean = false,
     val provider: ProviderSettings = ProviderSettings()
 )
 

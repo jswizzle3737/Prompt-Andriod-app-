@@ -28,10 +28,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.CloudQueue
 import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.HelpOutline
+import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Restore
@@ -112,6 +115,8 @@ fun SettingsScreen(
     onExportBackupJson: suspend (passphrase: String?) -> String,
     onIsEncryptedBackup: (rawText: String) -> Boolean,
     onImportBackupJson: suspend (rawText: String, strategy: BackupConflictStrategy, passphrase: String?) -> Result<ImportSummary>,
+    onOpenInsights: () -> Unit,
+    onOpenOnboarding: () -> Unit,
     onToast: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -252,6 +257,50 @@ fun SettingsScreen(
                 }
             }
 
+            // Insights & Android Shortcuts Guide Card
+            Card(
+                shape = MaterialTheme.shapes.large,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("Insights & Android Shortcuts", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = "Track optimization score lift and framework usage, or revisit the guide for text-selection actions, Quick Settings tile, and launcher shortcuts.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = onOpenInsights,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("settings_open_insights_button")
+                        ) {
+                            Icon(Icons.Outlined.Insights, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Quality Stats")
+                        }
+                        OutlinedButton(
+                            onClick = onOpenOnboarding,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("settings_open_onboarding_button")
+                        ) {
+                            Icon(Icons.Outlined.HelpOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Shortcut Guide")
+                        }
+                    }
+                }
+            }
+
             // 2. Appearance — all 15 PromptOptimizer designs
             Card(
                 shape = MaterialTheme.shapes.large,
@@ -354,6 +403,28 @@ fun SettingsScreen(
                     }
 
                     when (activeEngine) {
+                        EngineType.FIREBASE_AI -> {
+                            Surface(
+                                shape = MaterialTheme.shapes.medium,
+                                color = ext.accentSoft,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(Icons.Outlined.Bolt, contentDescription = null, tint = ext.accentFg, modifier = Modifier.size(18.dp))
+                                    Text(
+                                        text = "Built-in Gemini AI is ready out of the box with no API key required. Powers live optimization, clarifying questions, 3 competing variants, and email replies.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = ext.accentFg
+                                    )
+                                }
+                            }
+                        }
                         EngineType.OFFLINE -> {
                             Text(
                                 text = "Offline templates work immediately with zero latency and zero network calls.",
@@ -455,7 +526,7 @@ fun SettingsScreen(
                         }
                     }
 
-                    if (activeEngine != EngineType.OFFLINE) {
+                    if (activeEngine != EngineType.OFFLINE && activeEngine != EngineType.FIREBASE_AI) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
                                 onClick = { onSaveProviderAndKeys(providerDraft, keysDraft) },

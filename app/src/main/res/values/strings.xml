@@ -43,4 +43,15 @@
     <string name="cd_expand_diff">Expand full-screen comparison</string>
     <string name="cd_close_diff">Close full-screen comparison</string>
     <string name="cd_copy_original">Copy original prompt</string>
+    <string name="cd_voice_dictate">Dictate with voice</string>
+    <string name="cd_insights">Open prompt quality insights</string>
+    <string name="shortcut_studio_short">New Prompt</string>
+    <string name="shortcut_studio_long">Open Optimizer Studio</string>
+    <string name="shortcut_email_short">Email Reply</string>
+    <string name="shortcut_email_long">Draft an Email Reply</string>
+    <string name="action_clarify">Clarify</string>
+    <string name="action_variants">3 Variants</string>
+    <string name="action_starter_packs">Starter Packs</string>
+    <string name="voice_prompt_hint">Speak your prompt or notes…</string>
+    <string name="voice_unavailable">Voice dictation is not available on this device.</string>
 </resources>

@@ -30,6 +30,7 @@ import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.LibraryAdd
 import androidx.compose.material.icons.outlined.NorthEast
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.StarBorder
@@ -44,6 +45,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -86,6 +88,7 @@ fun LibraryScreen(
     onToggleFavorite: (id: String) -> Unit,
     onDeletePrompt: (id: String) -> Unit,
     onLoadInStudio: (String) -> Unit,
+    onOpenStarterPacks: () -> Unit,
     onToast: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -128,6 +131,26 @@ fun LibraryScreen(
                     .fillMaxWidth()
                     .testTag("library_search_input")
             )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "${filteredEntries.size} saved prompt${if (filteredEntries.size == 1) "" else "s"}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                TextButton(
+                    onClick = onOpenStarterPacks,
+                    modifier = Modifier.testTag("library_starter_packs_button")
+                ) {
+                    Icon(Icons.Outlined.LibraryAdd, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Starter Packs")
+                }
+            }
 
             if (allLabels.isNotEmpty()) {
                 Row(
@@ -179,6 +202,17 @@ fun LibraryScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        if (allEntries.isEmpty()) {
+                            Spacer(Modifier.height(4.dp))
+                            OutlinedButton(
+                                onClick = onOpenStarterPacks,
+                                modifier = Modifier.testTag("library_empty_starter_packs_button")
+                            ) {
+                                Icon(Icons.Outlined.LibraryAdd, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Browse Starter Packs")
+                            }
+                        }
                     }
                 }
             } else {

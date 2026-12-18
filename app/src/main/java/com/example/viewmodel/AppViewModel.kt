@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.ImportSummary
 import com.example.data.PromptRepository
+import com.example.domain.ClarifyingQuestion
 import com.example.domain.DiffSegment
 import com.example.domain.DiffStats
 import com.example.domain.DiffViewMode
@@ -14,12 +15,19 @@ import com.example.domain.EmailTask
 import com.example.domain.ExplanationChip
 import com.example.domain.LineDiffRow
 import com.example.domain.OptimizationRequest
+import com.example.domain.PromptAnalyticsSummary
+import com.example.domain.PromptCoachingEngine
 import com.example.domain.PromptEngine
 import com.example.domain.PromptScore
+import com.example.domain.PromptVariantOption
 import com.example.domain.RewriteEvaluation
 import com.example.domain.ScorerAndDiff
 import com.example.domain.SecretsGuard
 import com.example.domain.SmartShareDetector
+import com.example.domain.StarterPromptPack
+import com.example.domain.StarterPromptTemplate
+import com.example.domain.TraitResult
+import com.example.firebase.FirebaseAiEngine
 import com.example.firebase.FirestoreSyncRepository
 import com.example.model.AppSettings
 import com.example.model.BackupConflictStrategy
@@ -87,6 +95,11 @@ data class StudioUiState(
     val lastMaskedPii: Boolean = false,
     val canFallbackOffline: Boolean = false,
     val pendingFallbackQuickActionId: String? = null,
+    val clarifyingQuestions: List<ClarifyingQuestion> = emptyList(),
+    val isLoadingClarify: Boolean = false,
+    val showClarifyHint: Boolean = false,
+    val variants: List<PromptVariantOption> = emptyList(),
+    val isLoadingVariants: Boolean = false,
     val statusNotice: String? = null,
     val errorMessage: String? = null
 )
@@ -126,6 +139,7 @@ class AppViewModel(
 ) : ViewModel() {
 
     private val providerClient = AiProviderClient()
+    private val firebaseAiEngine = FirebaseAiEngine()
     private val json = Json { ignoreUnknownKeys = true }
 
     val settings: StateFlow<AppSettings> = repository.settingsFlow
@@ -153,6 +167,16 @@ class AppViewModel(
 
     private val _cloudSyncState = MutableStateFlow<CloudSyncState>(CloudSyncState.Syncing)
     val cloudSyncState: StateFlow<CloudSyncState> = _cloudSyncState.asStateFlow()
+
+    val analytics: StateFlow<PromptAnalyticsSummary> = combine(history, library, memories) { hist, lib, mem ->
+        withContext(Dispatchers.Default) {
+            PromptCoachingEngine.computeAnalytics(hist, lib.size, mem.size)
+        }
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000),
+        PromptAnalyticsSummary(0, null, null, 0, 0, 0, emptyList(), emptyList())
+    )
 
     // --- FTS4 Search State (Off-Main-Thread via Room FTS4) ---
     private val _libraryQuery = MutableStateFlow("")
@@ -428,6 +452,7 @@ class AppViewModel(
             it.copy(
                 draft = text,
                 detectedSecrets = SecretsGuard.detectSecrets(text),
+                showClarifyHint = PromptCoachingEngine.shouldSuggestClarify(text),
                 errorMessage = null
             )
         }
@@ -646,6 +671,62 @@ class AppViewModel(
                     maskedPii = false,
                     saveHistory = currentSettings.saveHistory
                 )
+                return@launch
+            }
+
+            if (engine == EngineType.FIREBASE_AI) {
+                val (sysPrompt, userMsg, fw) = PromptEngine.buildProviderPrompts(request, allFrameworks)
+                _studio.update {
+                    it.copy(
+                        isOptimizing = true,
+                        isStreaming = true,
+                        originalDraftBeforeResult = trimmed,
+                        resolvedFrameworkName = fw.name,
+                        resolvedFrameworkId = fw.id,
+                        usedEngineLabel = "${engine.label} · streaming…",
+                        resultText = "",
+                        errorMessage = null,
+                        canFallbackOffline = false,
+                        pendingFallbackQuickActionId = quickActionId,
+                        statusNotice = if (!currentSettings.maskPiiBeforeSending) {
+                            "Warning: PII masking is OFF for this live request."
+                        } else null
+                    )
+                }
+                try {
+                    val result = firebaseAiEngine.streamCompletion(
+                        systemPrompt = sysPrompt,
+                        userPrompt = userMsg,
+                        maskPiiBeforeSending = currentSettings.maskPiiBeforeSending,
+                        onDelta = { acc -> _studio.update { it.copy(resultText = acc) } }
+                    )
+                    val maskNote = if (result.maskedPii) {
+                        "Sensitive details were masked before sending and restored locally."
+                    } else null
+                    finalizeStudioResult(
+                        originalDraft = trimmed,
+                        outputText = result.text,
+                        resolvedFw = fw,
+                        engineLabel = result.modelUsed,
+                        quickActionId = quickActionId,
+                        notice = maskNote,
+                        maskedPii = result.maskedPii,
+                        saveHistory = currentSettings.saveHistory
+                    )
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (e: Exception) {
+                    Log.e(TAG, "Firebase AI optimization failed", e)
+                    _studio.update {
+                        it.copy(
+                            isOptimizing = false,
+                            isStreaming = false,
+                            canFallbackOffline = true,
+                            pendingFallbackQuickActionId = quickActionId,
+                            errorMessage = "Built-in Gemini error: ${e.localizedMessage ?: "Request interrupted"}"
+                        )
+                    }
+                }
                 return@launch
             }
 
@@ -1116,6 +1197,60 @@ class AppViewModel(
                 return@launch
             }
 
+            if (engine == EngineType.FIREBASE_AI) {
+                val payload = EmailEngine.buildProviderTask(task, st.incomingEmail, st.notes, st.draftOutput, preset)
+                _email.update {
+                    it.copy(
+                        isGenerating = true,
+                        isStreaming = true,
+                        errorMessage = null,
+                        canFallbackOffline = false,
+                        pendingFallbackTask = task,
+                        statusNotice = if (!currentSettings.maskPiiBeforeSending) {
+                            "Warning: PII masking is OFF for this live email request."
+                        } else "Streaming via Built-in Gemini…"
+                    )
+                }
+                try {
+                    val result = firebaseAiEngine.streamCompletion(
+                        systemPrompt = payload.systemPrompt,
+                        userPrompt = payload.userMessage,
+                        maskPiiBeforeSending = currentSettings.maskPiiBeforeSending,
+                        onDelta = { acc -> _email.update { it.copy(draftOutput = acc) } }
+                    )
+                    savedStateHandle[KEY_EMAIL_OUTPUT] = result.text
+                    repository.saveDraft(KEY_EMAIL_OUTPUT, result.text)
+                    _email.update {
+                        it.copy(
+                            isGenerating = false,
+                            isStreaming = false,
+                            draftOutput = result.text,
+                            lastGeneratedDraft = result.text,
+                            advisoryHints = EmailEngine.checkEmail(it.incomingEmail, result.text, it.notes),
+                            learnedTraits = emptyList(),
+                            lastMaskedPii = result.maskedPii,
+                            canFallbackOffline = false,
+                            statusNotice = "Generated via ${result.modelUsed} (${preset.name} style)" +
+                                if (result.maskedPii) " · PII masked & restored" else ""
+                        )
+                    }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (e: Exception) {
+                    Log.e(TAG, "Firebase AI email generation failed", e)
+                    _email.update {
+                        it.copy(
+                            isGenerating = false,
+                            isStreaming = false,
+                            canFallbackOffline = true,
+                            pendingFallbackTask = task,
+                            errorMessage = "Built-in Gemini error: ${e.localizedMessage ?: "Request interrupted"}"
+                        )
+                    }
+                }
+                return@launch
+            }
+
             val payload = EmailEngine.buildProviderTask(task, st.incomingEmail, st.notes, st.draftOutput, preset)
             val keys = repository.getApiKeys()
             _email.update {
@@ -1242,6 +1377,248 @@ class AppViewModel(
 
     fun setSecurePrivateMemoryScreen(enabled: Boolean) {
         viewModelScope.launch { repository.updateSettings { it.copy(securePrivateMemoryScreen = enabled) } }
+    }
+
+    fun completeOnboarding() {
+        viewModelScope.launch { repository.updateSettings { it.copy(hasCompletedOnboarding = true) } }
+    }
+
+    fun openRouteFromShortcut(route: String) {
+        _pendingNavRoute.value = route
+    }
+
+    fun appendDictatedStudioDraft(spoken: String) {
+        val existing = _studio.value.draft
+        val combined = if (existing.isBlank()) spoken else "${existing.trimEnd()} $spoken"
+        updateDraft(combined)
+        showToast("Added voice dictation to draft")
+    }
+
+    fun appendDictatedEmailNotes(spoken: String) {
+        val existing = _email.value.notes
+        val combined = if (existing.isBlank()) spoken else "${existing.trimEnd()} $spoken"
+        updateEmailNotes(combined)
+        showToast("Added voice dictation to notes")
+    }
+
+    // --- Smart Prompt Coaching: Clarify, 3 Competing Variants, One-Tap Trait Fixes ---
+    fun requestClarifyingQuestions() {
+        val trimmed = _studio.value.draft.trim()
+        if (trimmed.isEmpty()) {
+            _studio.update { it.copy(errorMessage = "Enter a draft prompt first to clarify it.") }
+            return
+        }
+        val currentSettings = settings.value
+        val engine = EngineType.fromId(currentSettings.engineId)
+
+        viewModelScope.launch {
+            _studio.update { it.copy(isLoadingClarify = true, errorMessage = null) }
+            try {
+                val questions = if (engine == EngineType.FIREBASE_AI) {
+                    firebaseAiEngine.generateClarifyingQuestions(trimmed, currentSettings.maskPiiBeforeSending)
+                } else {
+                    withContext(Dispatchers.Default) {
+                        PromptCoachingEngine.generateOfflineClarifyingQuestions(trimmed)
+                    }
+                }
+                _studio.update { it.copy(isLoadingClarify = false, clarifyingQuestions = questions) }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                Log.e(TAG, "Clarify questions failed; using local prompts", e)
+                val localFallback = PromptCoachingEngine.generateOfflineClarifyingQuestions(trimmed)
+                _studio.update {
+                    it.copy(
+                        isLoadingClarify = false,
+                        clarifyingQuestions = localFallback,
+                        statusNotice = "Used quick local clarifying questions."
+                    )
+                }
+            }
+        }
+    }
+
+    fun updateClarifySelection(questionId: String, option: String) {
+        _studio.update { st ->
+            st.copy(
+                clarifyingQuestions = st.clarifyingQuestions.map { q ->
+                    if (q.id == questionId) q.copy(selectedOption = option) else q
+                }
+            )
+        }
+    }
+
+    fun updateClarifyCustomAnswer(questionId: String, text: String) {
+        _studio.update { st ->
+            st.copy(
+                clarifyingQuestions = st.clarifyingQuestions.map { q ->
+                    if (q.id == questionId) q.copy(customAnswer = text) else q
+                }
+            )
+        }
+    }
+
+    fun dismissClarify() {
+        _studio.update { it.copy(clarifyingQuestions = emptyList()) }
+    }
+
+    fun applyClarifyAndOptimize() {
+        val questions = _studio.value.clarifyingQuestions
+        val extra = PromptCoachingEngine.formatClarifyAnswers(questions)
+        _studio.update { it.copy(clarifyingQuestions = emptyList()) }
+        runOptimize(quickActionId = null, customInstruction = extra)
+    }
+
+    fun generateCompetingVariants() {
+        val state = _studio.value
+        val trimmed = state.draft.trim()
+        if (trimmed.isEmpty()) {
+            _studio.update { it.copy(errorMessage = "Enter a draft prompt first to generate variants.") }
+            return
+        }
+        val currentSettings = settings.value
+        val engine = EngineType.fromId(currentSettings.engineId)
+        val attached = memories.value.filter { it.id in state.attachedMemoryIds && !it.isPrivate }.take(3)
+        val request = OptimizationRequest(
+            draft = trimmed,
+            frameworkId = state.selectedFrameworkId,
+            modeId = state.selectedModeId,
+            intensity = state.selectedIntensity,
+            targetProfileId = state.selectedTargetProfileId,
+            profileId = state.selectedProfileId,
+            outputLanguage = state.outputLanguage,
+            attachedMemories = attached
+        )
+
+        viewModelScope.launch {
+            _studio.update { it.copy(isLoadingVariants = true, errorMessage = null) }
+            try {
+                val (rawVariants, modelLabel) = if (engine == EngineType.FIREBASE_AI) {
+                    val contextNote = buildString {
+                        if (state.selectedTargetProfileId.isNotBlank()) {
+                            PromptEngine.TARGET_PROFILES.find { it.id == state.selectedTargetProfileId }?.let {
+                                appendLine("Target model: ${it.name}. ${it.systemGuidance}")
+                            }
+                        }
+                        if (attached.isNotEmpty()) {
+                            appendLine("Attached memory context:")
+                            attached.forEach { appendLine("- ${it.title}: ${it.text.take(260)}") }
+                        }
+                    }
+                    firebaseAiEngine.generatePromptVariants(trimmed, contextNote, currentSettings.maskPiiBeforeSending)
+                } else {
+                    withContext(Dispatchers.Default) {
+                        PromptCoachingEngine.generateOfflineVariants(request, frameworks.value) to "Offline Templates"
+                    }
+                }
+                val options = withContext(Dispatchers.Default) {
+                    rawVariants.map { v ->
+                        PromptVariantOption(
+                            id = v.id,
+                            styleLabel = v.styleLabel,
+                            summary = v.summary,
+                            text = v.text,
+                            score = ScorerAndDiff.scorePrompt(v.text),
+                            wordCount = ScorerAndDiff.wordCount(v.text)
+                        )
+                    }
+                }
+                _studio.update {
+                    it.copy(
+                        isLoadingVariants = false,
+                        variants = options,
+                        statusNotice = "Generated ${options.size} competing variants via $modelLabel."
+                    )
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                Log.e(TAG, "Variant generation failed", e)
+                val fallbackRaw = PromptCoachingEngine.generateOfflineVariants(request, frameworks.value)
+                val fallbackOpts = fallbackRaw.map { v ->
+                    PromptVariantOption(
+                        id = v.id,
+                        styleLabel = v.styleLabel,
+                        summary = v.summary,
+                        text = v.text,
+                        score = ScorerAndDiff.scorePrompt(v.text),
+                        wordCount = ScorerAndDiff.wordCount(v.text)
+                    )
+                }
+                _studio.update {
+                    it.copy(
+                        isLoadingVariants = false,
+                        variants = fallbackOpts,
+                        errorMessage = "Live variants unavailable (${e.localizedMessage ?: "error"}). Showing offline variants instead."
+                    )
+                }
+            }
+        }
+    }
+
+    fun applyVariant(variant: PromptVariantOption) {
+        val orig = _studio.value.originalDraftBeforeResult.ifBlank { _studio.value.draft }
+        val resolvedFw = frameworks.value.find { it.id == "costar" } ?: frameworks.value.first()
+        viewModelScope.launch {
+            finalizeStudioResult(
+                originalDraft = orig,
+                outputText = variant.text,
+                resolvedFw = resolvedFw,
+                engineLabel = "Variant · ${variant.styleLabel}",
+                quickActionId = variant.id,
+                notice = "Loaded ${variant.styleLabel} variant for comparison.",
+                maskedPii = false,
+                saveHistory = settings.value.saveHistory
+            )
+            _studio.update { it.copy(variants = emptyList()) }
+        }
+    }
+
+    fun clearVariants() {
+        _studio.update { it.copy(variants = emptyList()) }
+    }
+
+    fun applyTraitFix(trait: TraitResult) {
+        val base = _studio.value.resultText.ifBlank { _studio.value.draft }
+        if (base.isBlank()) return
+        val instruction = PromptCoachingEngine.buildTraitFixInstruction(trait)
+        updateDraft(base)
+        runOptimize(quickActionId = null, customInstruction = instruction)
+        showToast("Fixing: ${trait.label}")
+    }
+
+    fun importStarterTemplate(template: StarterPromptTemplate) {
+        viewModelScope.launch {
+            val saved = repository.saveLibraryEntry(
+                title = template.title,
+                text = template.text,
+                labelsInput = template.labels.joinToString(", ")
+            )
+            firestoreSync.createLibraryEntry(saved)
+            showToast("Saved \"${template.title}\" to Library")
+        }
+    }
+
+    fun importStarterPack(pack: StarterPromptPack) {
+        viewModelScope.launch {
+            val existingTitles = library.value.map { it.title.lowercase() }.toSet()
+            var added = 0
+            pack.templates.forEach { tpl ->
+                if (tpl.title.lowercase() !in existingTitles) {
+                    val saved = repository.saveLibraryEntry(
+                        title = tpl.title,
+                        text = tpl.text,
+                        labelsInput = tpl.labels.joinToString(", ")
+                    )
+                    firestoreSync.createLibraryEntry(saved)
+                    added++
+                }
+            }
+            showToast(
+                if (added > 0) "Added $added template${if (added == 1) "" else "s"} from ${pack.title}"
+                else "All templates from ${pack.title} are already in Library"
+            )
+        }
     }
 
     fun saveProviderAndKeys(provider: ProviderSettings, keys: ProviderApiKeys) {

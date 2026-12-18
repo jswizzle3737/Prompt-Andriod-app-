@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="new_prompt_studio"
+        android:enabled="true"
+        android:icon="@drawable/ic_qs_prompt"
+        android:shortcutShortLabel="@string/shortcut_studio_short"
+        android:shortcutLongLabel="@string/shortcut_studio_long">
+        <intent
+            android:action="com.example.action.OPEN_STUDIO"
+            android:targetPackage="com.aistudio.promptoptimizer.qxvmkp"
+            android:targetClass="com.example.MainActivity" />
+        <categories android:name="android.shortcut.conversation" />
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="draft_email_reply"
+        android:enabled="true"
+        android:icon="@drawable/ic_qs_prompt"
+        android:shortcutShortLabel="@string/shortcut_email_short"
+        android:shortcutLongLabel="@string/shortcut_email_long">
+        <intent
+            android:action="com.example.action.OPEN_EMAIL"
+            android:targetPackage="com.aistudio.promptoptimizer.qxvmkp"
+            android:targetClass="com.example.MainActivity" />
+    </shortcut>
+</shortcuts>

@@ -76,25 +76,32 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.outlined.HelpOutline
+import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.foundation.text.selection.SelectionContainer
 import com.example.R
 import com.example.domain.DiffViewMode
 import com.example.domain.PromptEngine
 import com.example.domain.ScorerAndDiff
+import com.example.domain.TraitResult
 import com.example.model.AppSettings
 import com.example.model.EngineType
 import com.example.model.MemoryEntry
 import com.example.model.OptimizationIntensity
 import com.example.model.PromptFramework
 import com.example.model.SmartShareBanner
+import com.example.ui.components.ClarifyingQuestionsDialog
 import com.example.ui.components.DiffModeSelector
 import com.example.ui.components.DiffSummaryStrip
 import com.example.ui.components.FullScreenDiffDialog
 import com.example.ui.components.InlineDiffPanel
+import com.example.ui.components.PromptVariantsCard
 import com.example.ui.components.SaveToLibraryDialog
 import com.example.ui.components.ScoreBadge
+import com.example.ui.components.ScoreBreakdownCard
 import com.example.ui.components.SectionLabelRow
 import com.example.ui.components.SideBySideDiffPanel
+import com.example.ui.components.VoiceDictationButton
 import com.example.ui.components.copyToClipboard
 import com.example.ui.components.sharePlainText
 import com.example.ui.theme.LocalExtendedColors
@@ -128,6 +135,16 @@ fun StudioScreen(
     onSaveToLibrary: (title: String, labels: String) -> Unit,
     onSwitchShareToEmail: () -> Unit,
     onDismissShareBanner: () -> Unit,
+    onAppendVoiceText: (String) -> Unit,
+    onRequestClarify: () -> Unit,
+    onSelectClarifyOption: (questionId: String, option: String) -> Unit,
+    onClarifyCustomAnswerChange: (questionId: String, text: String) -> Unit,
+    onApplyClarifyAndOptimize: () -> Unit,
+    onDismissClarify: () -> Unit,
+    onGenerateVariants: () -> Unit,
+    onUseVariant: (com.example.domain.PromptVariantOption) -> Unit,
+    onDismissVariants: () -> Unit,
+    onApplyTraitFix: (TraitResult) -> Unit,
     onToast: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -295,6 +312,11 @@ fun StudioScreen(
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                                VoiceDictationButton(
+                                    onTextResult = onAppendVoiceText,
+                                    onUnavailable = { onToast(context.getString(R.string.voice_unavailable)) },
+                                    testTag = "studio_voice_button"
+                                )
                                 if (state.draft.isNotEmpty() || state.resultText.isNotEmpty()) {
                                     TextButton(
                                         onClick = onClear,
@@ -444,6 +466,69 @@ fun StudioScreen(
                         Text("Cancel")
                     }
                 }
+            }
+
+            // Coaching Actions Row: Clarify First + 3 Competing Variants
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onRequestClarify,
+                    enabled = !state.isOptimizing && !state.isLoadingClarify && state.draft.isNotBlank(),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("studio_clarify_button"),
+                    shape = MaterialTheme.shapes.medium
+                ) {
+                    if (state.isLoadingClarify) {
+                        CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp)
+                    } else {
+                        Icon(Icons.Outlined.HelpOutline, contentDescription = null, modifier = Modifier.size(17.dp))
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = if (state.showClarifyHint) "Clarify First" else stringResource(R.string.action_clarify),
+                        maxLines = 1
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = onGenerateVariants,
+                    enabled = !state.isOptimizing && !state.isLoadingVariants && state.draft.isNotBlank(),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("studio_variants_button"),
+                    shape = MaterialTheme.shapes.medium
+                ) {
+                    if (state.isLoadingVariants) {
+                        CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp)
+                    } else {
+                        Icon(Icons.Outlined.Layers, contentDescription = null, modifier = Modifier.size(17.dp))
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    Text(stringResource(R.string.action_variants), maxLines = 1)
+                }
+            }
+
+            // 3 Competing Prompt Variants Picker
+            AnimatedVisibility(visible = state.variants.isNotEmpty()) {
+                val isSensitiveVariantCopy = state.detectedSecrets.isNotEmpty() || state.attachedMemoryIds.isNotEmpty()
+                PromptVariantsCard(
+                    variants = state.variants,
+                    onUseVariant = onUseVariant,
+                    onCopyVariant = { variant ->
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        copyToClipboard(
+                            context = context,
+                            label = "Prompt Variant (${variant.styleLabel})",
+                            text = variant.text,
+                            isSensitive = isSensitiveVariantCopy
+                        )
+                        onToast("Copied ${variant.styleLabel} variant")
+                    },
+                    onDismiss = onDismissVariants
+                )
             }
 
             // Resilient Error Banner with One-Tap Instant Offline Fallback
@@ -622,6 +707,15 @@ fun StudioScreen(
                                 text = "${ev.wordsBefore} → ${ev.wordsAfter} words ($deltaStr) · ${ev.intent.summary}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        // Interactive Score Breakdown & One-Tap Trait Fixes
+                        if (!state.isStreaming && state.score != null && (state.score.hit.isNotEmpty() || state.score.missed.isNotEmpty())) {
+                            ScoreBreakdownCard(
+                                score = state.score,
+                                isBusy = state.isOptimizing,
+                                onApplyTraitFix = onApplyTraitFix
                             )
                         }
 
@@ -948,6 +1042,16 @@ fun StudioScreen(
             onAccept = onAcceptResult,
             onRevert = onRevertResult,
             onDismiss = { showFullScreenDiff = false }
+        )
+    }
+
+    if (state.clarifyingQuestions.isNotEmpty()) {
+        ClarifyingQuestionsDialog(
+            questions = state.clarifyingQuestions,
+            onSelectOption = onSelectClarifyOption,
+            onCustomAnswerChange = onClarifyCustomAnswerChange,
+            onApplyAndOptimize = onApplyClarifyAndOptimize,
+            onDismiss = onDismissClarify
         )
     }
 }

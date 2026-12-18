@@ -269,6 +269,7 @@ class AiProviderClient {
             stream = true
         )
         EngineType.OFFLINE -> throw IllegalStateException("Offline engine")
+        EngineType.FIREBASE_AI -> throw IllegalStateException("Use FirebaseAiEngine for Built-in Gemini")
     }
 
     private fun buildNonStreamingRequest(
@@ -318,6 +319,7 @@ class AiProviderClient {
             stream = false
         )
         EngineType.OFFLINE -> throw IllegalStateException("Offline engine")
+        EngineType.FIREBASE_AI -> throw IllegalStateException("Use FirebaseAiEngine for Built-in Gemini")
     }
 
     private fun openAiRequest(
@@ -438,7 +440,7 @@ class AiProviderClient {
                         ?.mapNotNull { it.jsonObject["text"]?.jsonPrimitive?.contentOrNull }
                         ?.joinToString("")
                 }
-                EngineType.OFFLINE -> null
+                EngineType.OFFLINE, EngineType.FIREBASE_AI -> null
             }
         }.getOrNull()
     }
@@ -461,7 +463,7 @@ class AiProviderClient {
                     ?.mapNotNull { it.jsonObject["text"]?.jsonPrimitive?.contentOrNull }
                     ?.joinToString("").orEmpty()
             }
-            EngineType.OFFLINE -> ""
+            EngineType.OFFLINE, EngineType.FIREBASE_AI -> ""
         }
     }
 

@@ -71,6 +71,8 @@ import com.example.domain.OptimizationRequest
 import com.example.domain.PromptEngine
 import com.example.domain.SecretsGuard
 import com.example.domain.SmartShareDetector
+import com.example.firebase.FirebaseAiEngine
+import com.example.firebase.configureAppCheck
 import com.example.model.AppSettings
 import com.example.model.EngineType
 import com.example.model.PromptFramework
@@ -80,6 +82,7 @@ import com.example.network.StreamEvent
 import com.example.ui.components.copyToClipboard
 import com.example.ui.theme.LocalExtendedColors
 import com.example.ui.theme.PromptOptimizerTheme
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -93,6 +96,7 @@ class ProcessTextActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        configureAppCheck(this, intent)
         enableEdgeToEdge()
 
         val selectedText = intent?.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString().orEmpty().trim()
@@ -105,6 +109,7 @@ class ProcessTextActivity : ComponentActivity() {
 
         val repository = PromptRepository(applicationContext)
         val providerClient = AiProviderClient()
+        val firebaseAiEngine = FirebaseAiEngine()
 
         setContent {
             var settings by remember { mutableStateOf(AppSettings()) }
@@ -126,6 +131,7 @@ class ProcessTextActivity : ComponentActivity() {
                     frameworks = frameworks,
                     apiKeys = apiKeys,
                     providerClient = providerClient,
+                    firebaseAiEngine = firebaseAiEngine,
                     onReplaceInPlace = { replacement ->
                         val resultIntent = Intent().putExtra(Intent.EXTRA_PROCESS_TEXT, replacement)
                         setResult(Activity.RESULT_OK, resultIntent)
@@ -146,6 +152,7 @@ private fun ProcessTextSheet(
     frameworks: List<PromptFramework>,
     apiKeys: ProviderApiKeys,
     providerClient: AiProviderClient,
+    firebaseAiEngine: FirebaseAiEngine,
     onReplaceInPlace: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -232,23 +239,41 @@ private fun ProcessTextSheet(
         }
 
         activeJob = scope.launch {
-            providerClient.generateStream(
-                engine = engine,
-                settings = settings.provider,
-                apiKeys = apiKeys,
-                systemPrompt = sysPrompt,
-                userMessage = userMsg,
-                maskPii = settings.maskPiiBeforeSending
-            ).collect { event ->
-                when (event) {
-                    is StreamEvent.Chunk -> outputText = event.accumulated
-                    is StreamEvent.Completed -> {
-                        outputText = event.finalText
-                        isRunning = false
-                    }
-                    is StreamEvent.Error -> {
-                        isRunning = false
-                        errorMsg = event.message
+            if (engine == EngineType.FIREBASE_AI) {
+                try {
+                    val result = firebaseAiEngine.streamCompletion(
+                        systemPrompt = sysPrompt,
+                        userPrompt = userMsg,
+                        maskPiiBeforeSending = settings.maskPiiBeforeSending,
+                        onDelta = { partial -> outputText = partial }
+                    )
+                    outputText = result.text
+                    isRunning = false
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    isRunning = false
+                    errorMsg = e.message ?: "Built-in Gemini failed. Try Offline Fallback."
+                }
+            } else {
+                providerClient.generateStream(
+                    engine = engine,
+                    settings = settings.provider,
+                    apiKeys = apiKeys,
+                    systemPrompt = sysPrompt,
+                    userMessage = userMsg,
+                    maskPii = settings.maskPiiBeforeSending
+                ).collect { event ->
+                    when (event) {
+                        is StreamEvent.Chunk -> outputText = event.accumulated
+                        is StreamEvent.Completed -> {
+                            outputText = event.finalText
+                            isRunning = false
+                        }
+                        is StreamEvent.Error -> {
+                            isRunning = false
+                            errorMsg = event.message
+                        }
                     }
                 }
             }
