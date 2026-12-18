@@ -1,0 +1,6 @@
+{
+  "name": "PromptOptimizer",
+  "description": "Turn rough prompts into structured, high-performance prompts on Android with 7 frameworks, diff compare, prompt library, project memory, email reply studio, and 15 themes.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

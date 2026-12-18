@@ -1,0 +1,435 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.outlined.CreateNewFolder
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.LockOpen
+import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.model.MemoryEntry
+import com.example.model.MemoryProject
+import com.example.ui.theme.LocalExtendedColors
+
+private val MEMORY_TYPES = listOf(
+    "Note", "Instruction", "Preference", "Decision", "Task",
+    "Requirement", "Workflow", "Prompt", "Research", "Document"
+)
+
+@Composable
+fun MemoryScreen(
+    projects: List<MemoryProject>,
+    memories: List<MemoryEntry>,
+    attachedMemoryIds: Set<String>,
+    onCreateProject: (String, onError: (String) -> Unit) -> Unit,
+    onDeleteProject: (String) -> Unit,
+    onAddMemory: (projectId: String, title: String, text: String, type: String, isPrivate: Boolean, onError: (String) -> Unit) -> Unit,
+    onTogglePrivacy: (String) -> Unit,
+    onToggleAttach: (String) -> Unit,
+    onDeleteMemory: (String) -> Unit
+) {
+    val ext = LocalExtendedColors.current
+    var selectedProjectId by remember { mutableStateOf(projects.firstOrNull()?.id.orEmpty()) }
+    var searchQuery by remember { mutableStateOf("") }
+    var showNewProjectDialog by remember { mutableStateOf(false) }
+    var showNewMemoryDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(projects) {
+        if (selectedProjectId.isEmpty() || projects.none { it.id == selectedProjectId }) {
+            selectedProjectId = projects.firstOrNull()?.id.orEmpty()
+        }
+    }
+
+    val projectMemories = remember(memories, selectedProjectId, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        memories.filter { m ->
+            m.projectId == selectedProjectId &&
+                (q.isEmpty() || m.title.lowercase().contains(q) || m.text.lowercase().contains(q) || m.type.lowercase().contains(q))
+        }
+    }
+
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 720.dp)
+                .fillMaxSize()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // Project bar
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Project Memory", style = MaterialTheme.typography.titleMedium)
+                OutlinedButton(
+                    onClick = { showNewProjectDialog = true },
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.testTag("new_memory_project_button")
+                ) {
+                    Icon(Icons.Outlined.CreateNewFolder, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("New Project")
+                }
+            }
+
+            if (projects.isEmpty()) {
+                Surface(
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Memory,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(32.dp)
+                        )
+                        Text(stringResource(R.string.memory_empty_title), style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = stringResource(R.string.memory_empty_body),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    projects.forEach { proj ->
+                        val count = memories.count { it.projectId == proj.id }
+                        FilterChip(
+                            selected = proj.id == selectedProjectId,
+                            onClick = { selectedProjectId = proj.id },
+                            label = { Text("${proj.name} ($count)") }
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                        placeholder = { Text("Search project notes, decisions…") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(onClick = { onDeleteProject(selectedProjectId) }) {
+                        Icon(
+                            Icons.Outlined.DeleteOutline,
+                            contentDescription = "Delete selected project",
+                            tint = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = ext.accentSoft
+                ) {
+                    Text(
+                        text = "New entries start Private. Unlock an entry to attach it as context in Studio (${attachedMemoryIds.size}/3 attached).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ext.accentFg,
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
+
+                if (projectMemories.isEmpty()) {
+                    Surface(
+                        shape = MaterialTheme.shapes.large,
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "No entries in this project yet. Tap + to add a note, decision, or requirement.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(20.dp)
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        contentPadding = PaddingValues(bottom = 84.dp)
+                    ) {
+                        items(projectMemories, key = { it.id }) { entry ->
+                            val isAttached = entry.id in attachedMemoryIds
+                            Card(
+                                shape = MaterialTheme.shapes.large,
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                border = BorderStroke(
+                                    width = if (isAttached) 1.5.dp else 1.dp,
+                                    color = if (isAttached) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                                )
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = entry.title,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Spacer(Modifier.height(2.dp))
+                                            Surface(
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = MaterialTheme.colorScheme.surfaceVariant
+                                            ) {
+                                                Text(
+                                                    text = entry.type,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                        IconButton(onClick = { onTogglePrivacy(entry.id) }) {
+                                            Icon(
+                                                imageVector = if (entry.isPrivate) Icons.Outlined.Lock else Icons.Outlined.LockOpen,
+                                                contentDescription = if (entry.isPrivate) "Private (tap to allow attaching)" else "Attachable (tap to mark private)",
+                                                tint = if (entry.isPrivate) ext.warning else ext.success,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                    }
+
+                                    Text(
+                                        text = entry.text,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 4,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        if (entry.isPrivate) {
+                                            Text(
+                                                text = "Private · unlock to attach",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = ext.warning
+                                            )
+                                        } else {
+                                            TextButton(onClick = { onToggleAttach(entry.id) }) {
+                                                Icon(Icons.Default.AttachFile, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text(if (isAttached) "Attached to Studio" else "Attach to Studio")
+                                            }
+                                        }
+
+                                        IconButton(onClick = { onDeleteMemory(entry.id) }) {
+                                            Icon(
+                                                Icons.Outlined.DeleteOutline,
+                                                contentDescription = "Delete memory entry",
+                                                tint = MaterialTheme.colorScheme.error,
+                                                modifier = Modifier.size(19.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (selectedProjectId.isNotEmpty()) {
+            FloatingActionButton(
+                onClick = { showNewMemoryDialog = true },
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(16.dp)
+                    .testTag("add_memory_entry_fab")
+            ) {
+                Icon(Icons.Default.Add, contentDescription = "Add memory entry")
+            }
+        }
+    }
+
+    if (showNewProjectDialog) {
+        var name by remember { mutableStateOf("") }
+        var error by remember { mutableStateOf<String?>(null) }
+        AlertDialog(
+            onDismissRequest = { showNewProjectDialog = false },
+            title = { Text("New Memory Project") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it; error = null },
+                        label = { Text("Project name") },
+                        placeholder = { Text("e.g., Q4 Product Launch, NDA Review") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    onCreateProject(name) { err -> error = err }
+                    if (name.isNotBlank()) showNewProjectDialog = false
+                }) { Text("Create") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showNewProjectDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showNewMemoryDialog && selectedProjectId.isNotEmpty()) {
+        var title by remember { mutableStateOf("") }
+        var text by remember { mutableStateOf("") }
+        var type by remember { mutableStateOf("Note") }
+        var isPrivate by remember { mutableStateOf(true) }
+        var error by remember { mutableStateOf<String?>(null) }
+
+        AlertDialog(
+            onDismissRequest = { showNewMemoryDialog = false },
+            title = { Text("Add Project Memory") },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedTextField(
+                        value = title,
+                        onValueChange = { title = it; error = null },
+                        label = { Text("Title") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        MEMORY_TYPES.forEach { t ->
+                            FilterChip(
+                                selected = type == t,
+                                onClick = { type = t },
+                                label = { Text(t) }
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = text,
+                        onValueChange = { text = it; error = null },
+                        label = { Text("Content") },
+                        minLines = 3,
+                        maxLines = 6,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = isPrivate, onCheckedChange = { isPrivate = it })
+                        Spacer(Modifier.width(4.dp))
+                        Text("Keep private by default", style = MaterialTheme.typography.bodySmall)
+                    }
+                    error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    onAddMemory(selectedProjectId, title, text, type, isPrivate) { err -> error = err }
+                    if (title.isNotBlank() && text.isNotBlank() && error == null) {
+                        showNewMemoryDialog = false
+                    }
+                }) { Text("Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showNewMemoryDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+}
