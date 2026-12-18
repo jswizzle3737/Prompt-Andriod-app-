@@ -74,7 +74,8 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.data.PromptRepository
 import com.example.firebase.FirestoreSyncRepository
-import com.example.firebase.authStateFlow
+import com.example.firebase.authSnapshot
+import com.example.firebase.authSnapshotFlow
 import com.example.firebase.signOutFromGoogle
 import com.example.model.AppSettings
 import com.example.model.EngineType
@@ -136,8 +137,8 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val auth = remember { Firebase.auth }
-            val currentUser by auth.authStateFlow()
-                .collectAsStateWithLifecycle(initialValue = auth.currentUser)
+            val authState by remember(auth) { auth.authSnapshotFlow() }
+                .collectAsStateWithLifecycle(initialValue = auth.authSnapshot())
 
             val themeRepo = remember { PromptRepository(applicationContext) }
             val preAuthSettings by themeRepo.settingsFlow
@@ -146,10 +147,15 @@ class MainActivity : ComponentActivity() {
             val pendingShare by incomingShareFlow.collectAsStateWithLifecycle()
 
             PromptOptimizerTheme(themeId = preAuthSettings.themeId) {
-                val user = currentUser
-                if (user == null) {
-                    // Mandatory Auth Gating: Feature ViewModels & Firestore listeners never start unauthenticated
-                    AuthScreen(onAuthSuccess = { /* authStateFlow updates automatically */ })
+                val user = authState.user
+                if (user == null || authState.needsEmailVerification) {
+                    // Mandatory Auth Gating: Feature ViewModels & Firestore listeners never start unauthenticated,
+                    // and email/password accounts must confirm their address first.
+                    AuthScreen(
+                        onAuthSuccess = { /* authSnapshotFlow updates automatically */ },
+                        needsEmailVerification = authState.needsEmailVerification,
+                        pendingEmail = user?.email
+                    )
                 } else {
                     key(user.uid) {
                         AuthenticatedPromptOptimizerShell(

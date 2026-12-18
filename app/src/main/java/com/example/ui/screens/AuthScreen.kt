@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -13,8 +12,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -26,10 +27,14 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -43,16 +48,29 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
+import com.example.firebase.EmailAuth
+import com.example.firebase.MIN_PASSWORD_LENGTH
 import com.example.firebase.attemptAutoSignIn
+import com.example.firebase.friendlyAuthError
 import com.example.firebase.onGoogleSignInClicked
+import com.example.firebase.signOutFromGoogle
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import com.example.ui.theme.LocalExtendedColors
 
 @Composable
 fun AuthScreen(
-    onAuthSuccess: () -> Unit
+    onAuthSuccess: () -> Unit,
+    needsEmailVerification: Boolean = false,
+    pendingEmail: String? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -61,6 +79,29 @@ fun AuthScreen(
 
     var isLoading by remember { mutableStateOf(true) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var infoMessage by remember { mutableStateOf<String?>(null) }
+    val emailAuth = remember { EmailAuth(Firebase.auth) }
+    var isSignUp by remember { mutableStateOf(false) }
+    var name by remember { mutableStateOf("") }
+    var email by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+
+    fun runEmailAction(action: suspend () -> Unit) {
+        errorMessage = null
+        infoMessage = null
+        isLoading = true
+        scope.launch {
+            try {
+                action()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                errorMessage = friendlyAuthError(e)
+            } finally {
+                isLoading = false
+            }
+        }
+    }
 
     LaunchedEffect(Unit) {
         attemptAutoSignIn(
@@ -97,7 +138,9 @@ fun AuthScreen(
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
             ) {
                 Column(
-                    modifier = Modifier.padding(24.dp),
+                    modifier = Modifier
+                        .verticalScroll(rememberScrollState())
+                        .padding(24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
@@ -128,7 +171,7 @@ fun AuthScreen(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "Sign in with Google to sync your Prompt Library, Private Project Memory, and Email Styles securely across Android and desktop.",
+                            text = if (needsEmailVerification) "Confirm your email to start syncing." else "Sign in to sync your Prompt Library, Private Project Memory, and Email Styles securely with Firebase.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center
@@ -170,48 +213,187 @@ fun AuthScreen(
                             )
                         }
                     }
+                    infoMessage?.let { info ->
+                        Text(
+                            text = info,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
 
-                    Spacer(Modifier.height(4.dp))
-
-                    Button(
-                        onClick = {
-                            errorMessage = null
-                            isLoading = true
-                            onGoogleSignInClicked(
-                                context = context,
-                                credentialManager = credentialManager,
-                                onAuthSuccess = {
-                                    isLoading = false
-                                    onAuthSuccess()
-                                },
-                                onAuthError = { msg ->
-                                    isLoading = false
-                                    errorMessage = msg
-                                },
-                                scope = scope,
-                                onAuthCancelled = {
-                                    isLoading = false
+                    if (needsEmailVerification) {
+                        Text(
+                            text = "We sent a verification link to ${pendingEmail ?: "your email"}. Open it, then choose I've verified.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            textAlign = TextAlign.Center
+                        )
+                        Button(
+                            onClick = {
+                                runEmailAction {
+                                    if (!emailAuth.refreshVerification()) {
+                                        infoMessage = "Not verified yet. Check your inbox and spam folder."
+                                    }
                                 }
+                            },
+                            enabled = !isLoading,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(52.dp)
+                                .testTag("verify_check_button"),
+                            shape = MaterialTheme.shapes.medium
+                        ) { Text("I've verified") }
+                        OutlinedButton(
+                            onClick = {
+                                runEmailAction {
+                                    emailAuth.resendVerification()
+                                    infoMessage = "Verification email sent."
+                                }
+                            },
+                            enabled = !isLoading,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("verify_resend_button"),
+                            shape = MaterialTheme.shapes.medium
+                        ) { Text("Resend email") }
+                        TextButton(
+                            onClick = { signOutFromGoogle(credentialManager, scope) },
+                            enabled = !isLoading,
+                            modifier = Modifier.testTag("verify_sign_out_button")
+                        ) { Text("Use a different account") }
+                    } else {
+                        if (isSignUp) {
+                            OutlinedTextField(
+                                value = name,
+                                onValueChange = { name = it },
+                                label = { Text("Name (optional)") },
+                                singleLine = true,
+                                enabled = !isLoading,
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("auth_name_field")
                             )
-                        },
-                        enabled = !isLoading,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp)
-                            .testTag("google_sign_in_button"),
-                        shape = MaterialTheme.shapes.medium
-                    ) {
-                        if (isLoading) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
-                                color = MaterialTheme.colorScheme.onPrimary,
-                                strokeWidth = 2.dp
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Text("Signing in…")
-                        } else {
+                        }
+                        OutlinedTextField(
+                            value = email,
+                            onValueChange = { email = it },
+                            label = { Text("Email") },
+                            singleLine = true,
+                            enabled = !isLoading,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("auth_email_field")
+                        )
+                        OutlinedTextField(
+                            value = password,
+                            onValueChange = { password = it },
+                            label = { Text("Password") },
+                            supportingText = if (isSignUp) {
+                                { Text("At least $MIN_PASSWORD_LENGTH characters.") }
+                            } else null,
+                            singleLine = true,
+                            enabled = !isLoading,
+                            visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("auth_password_field")
+                        )
+                        Button(
+                            onClick = {
+                                runEmailAction {
+                                    if (isSignUp) {
+                                        emailAuth.signUp(email, password, name)
+                                    } else {
+                                        emailAuth.signIn(email, password)
+                                    }
+                                    password = ""
+                                    onAuthSuccess()
+                                }
+                            },
+                            enabled = !isLoading,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(52.dp)
+                                .testTag("email_submit_button"),
+                            shape = MaterialTheme.shapes.medium
+                        ) {
+                            if (isLoading) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    strokeWidth = 2.dp
+                                )
+                            } else {
+                                Text(
+                                    text = if (isSignUp) "Create account" else "Sign in",
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            TextButton(
+                                onClick = {
+                                    isSignUp = !isSignUp
+                                    errorMessage = null
+                                    infoMessage = null
+                                },
+                                enabled = !isLoading,
+                                modifier = Modifier.testTag("auth_mode_button")
+                            ) { Text(if (isSignUp) "I have an account" else "Create an account") }
+                            if (!isSignUp) {
+                                TextButton(
+                                    onClick = {
+                                        runEmailAction {
+                                            emailAuth.sendPasswordReset(email)
+                                            infoMessage = "If an account exists for that email, a reset link is on its way."
+                                        }
+                                    },
+                                    enabled = !isLoading,
+                                    modifier = Modifier.testTag("auth_reset_button")
+                                ) { Text("Forgot password?") }
+                            }
+                        }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                        OutlinedButton(
+                            onClick = {
+                                errorMessage = null
+                                infoMessage = null
+                                isLoading = true
+                                onGoogleSignInClicked(
+                                    context = context,
+                                    credentialManager = credentialManager,
+                                    onAuthSuccess = {
+                                        isLoading = false
+                                        onAuthSuccess()
+                                    },
+                                    onAuthError = { msg ->
+                                        isLoading = false
+                                        errorMessage = msg
+                                    },
+                                    scope = scope,
+                                    onAuthCancelled = {
+                                        isLoading = false
+                                    }
+                                )
+                            },
+                            enabled = !isLoading,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(52.dp)
+                                .testTag("google_sign_in_button"),
+                            shape = MaterialTheme.shapes.medium
+                        ) {
                             Text(
-                                text = "Sign in with Google",
+                                text = "Continue with Google",
                                 style = MaterialTheme.typography.labelLarge
                             )
                         }
