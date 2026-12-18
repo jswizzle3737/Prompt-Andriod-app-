@@ -16,3 +16,9 @@ firebase-debug.log
 # Local OS metadata
 .DS_Store
 Thumbs.db
+
+# Signing keys and their base64 text (never commit)
+*.jks
+*.keystore
+!debug.keystore
+*.b64
