@@ -6,16 +6,28 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.data.db.DraftSnapshotEntity
+import com.example.data.db.EmailStyleEntity
+import com.example.data.db.FrameworkEntity
+import com.example.data.db.HistoryEntity
+import com.example.data.db.LibraryEntity
+import com.example.data.db.MemoryEntity
+import com.example.data.db.MemoryProjectEntity
+import com.example.data.db.PromptDatabase
 import com.example.domain.EmailEngine
 import com.example.domain.PromptEngine
 import com.example.domain.SecretsGuard
 import com.example.model.AppSettings
+import com.example.model.BackupConflictStrategy
 import com.example.model.EmailStylePreset
+import com.example.model.EmailStyleSample
 import com.example.model.HistoryEntry
 import com.example.model.LibraryEntry
 import com.example.model.MemoryEntry
 import com.example.model.MemoryProject
 import com.example.model.PromptFramework
+import com.example.model.ProviderApiKeys
+import com.example.security.SecureKeyVault
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,6 +38,9 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
 import java.util.UUID
 
@@ -33,32 +48,13 @@ private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(na
 
 class PromptRepository(private val context: Context) {
 
-    private val json = Json {
-        ignoreUnknownKeys = true
-        encodeDefaults = true
-        prettyPrint = true
-    }
-
+    private val db = PromptDatabase.getInstance(context)
+    private val vault = SecureKeyVault(context)
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val settingsKey = stringPreferencesKey("app_settings_v1")
-    private val storeDir: File get() = File(context.filesDir, "prompt_optimizer").apply { mkdirs() }
 
-    private val _frameworks = MutableStateFlow(PromptEngine.DEFAULT_FRAMEWORKS)
-    val frameworks: StateFlow<List<PromptFramework>> = _frameworks.asStateFlow()
-
-    private val _library = MutableStateFlow<List<LibraryEntry>>(emptyList())
-    val library: StateFlow<List<LibraryEntry>> = _library.asStateFlow()
-
-    private val _projects = MutableStateFlow<List<MemoryProject>>(emptyList())
-    val projects: StateFlow<List<MemoryProject>> = _projects.asStateFlow()
-
-    private val _memories = MutableStateFlow<List<MemoryEntry>>(emptyList())
-    val memories: StateFlow<List<MemoryEntry>> = _memories.asStateFlow()
-
-    private val _history = MutableStateFlow<List<HistoryEntry>>(emptyList())
-    val history: StateFlow<List<HistoryEntry>> = _history.asStateFlow()
-
-    private val _emailStyles = MutableStateFlow(EmailEngine.DEFAULT_STYLE_PRESETS)
-    val emailStyles: StateFlow<List<EmailStylePreset>> = _emailStyles.asStateFlow()
+    private val _apiKeys = MutableStateFlow(ProviderApiKeys())
+    val apiKeys: StateFlow<ProviderApiKeys> = _apiKeys.asStateFlow()
 
     val settingsFlow: Flow<AppSettings> = context.dataStore.data.map { prefs ->
         val raw = prefs[settingsKey]
@@ -66,21 +62,104 @@ class PromptRepository(private val context: Context) {
         else runCatching { json.decodeFromString<AppSettings>(raw) }.getOrDefault(AppSettings())
     }
 
-    suspend fun loadAll() = withContext(Dispatchers.IO) {
-        _frameworks.value = readJsonFile<List<PromptFramework>>("frameworks.json")
-            ?.takeIf { it.isNotEmpty() } ?: PromptEngine.DEFAULT_FRAMEWORKS
-        _library.value = readJsonFile<List<LibraryEntry>>("library.json")
-            ?.sortedByDescending { it.updatedAt } ?: emptyList()
-        _projects.value = readJsonFile<List<MemoryProject>>("memory_projects.json") ?: emptyList()
-        val now = System.currentTimeMillis()
-        _memories.value = (readJsonFile<List<MemoryEntry>>("memory_entries.json") ?: emptyList())
-            .filter { it.expiresAt == 0L || it.expiresAt > now }
-        _history.value = readJsonFile<List<HistoryEntry>>("history.json")
-            ?.sortedByDescending { it.createdAt } ?: emptyList()
-        _emailStyles.value = readJsonFile<List<EmailStylePreset>>("email_styles.json")
-            ?.takeIf { it.isNotEmpty() } ?: EmailEngine.DEFAULT_STYLE_PRESETS
+    val frameworks: Flow<List<PromptFramework>> = db.frameworkDao().observeAll().map { list ->
+        if (list.isEmpty()) PromptEngine.DEFAULT_FRAMEWORKS
+        else list.map { it.toModel() }
     }
 
+    val library: Flow<List<LibraryEntry>> = db.libraryDao().observeAll().map { list ->
+        list.map { it.toModel() }
+    }
+
+    val projects: Flow<List<MemoryProject>> = db.memoryDao().observeProjects().map { list ->
+        list.map { it.toModel() }
+    }
+
+    val memories: Flow<List<MemoryEntry>> = db.memoryDao().observeMemories().map { list ->
+        val now = System.currentTimeMillis()
+        list.filter { it.expiresAt == 0L || it.expiresAt > now }.map { it.toModel() }
+    }
+
+    val history: Flow<List<HistoryEntry>> = db.historyDao().observeAll().map { list ->
+        list.map { it.toModel() }
+    }
+
+    val emailStyles: Flow<List<EmailStylePreset>> = db.emailStyleDao().observeAll().map { list ->
+        if (list.isEmpty()) EmailEngine.DEFAULT_STYLE_PRESETS
+        else list.map { it.toModel() }
+    }
+
+    suspend fun initialize() = withContext(Dispatchers.IO) {
+        migrateLegacyPlaintextKeysIfNeeded()
+        _apiKeys.value = vault.loadKeys()
+        migrateLegacyJsonFilesIfNeeded()
+
+        if (db.frameworkDao().getAll().isEmpty()) {
+            db.frameworkDao().insertAll(PromptEngine.DEFAULT_FRAMEWORKS.mapIndexed { i, fw -> fw.toEntity(i) })
+        }
+        if (db.emailStyleDao().getAll().isEmpty()) {
+            db.emailStyleDao().insertAll(EmailEngine.DEFAULT_STYLE_PRESETS.map { it.toEntity() })
+        }
+        db.memoryDao().purgeExpired(System.currentTimeMillis())
+    }
+
+    private suspend fun migrateLegacyPlaintextKeysIfNeeded() {
+        val raw = context.dataStore.data.first()[settingsKey] ?: return
+        runCatching {
+            val root = json.parseToJsonElement(raw).jsonObject
+            val prov = root["provider"]?.jsonObject ?: return
+            val legacyFree = prov["freeLlmApiKey"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val legacyOpenAi = prov["openAiApiKey"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val legacyAnthropic = prov["anthropicApiKey"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val legacyGemini = prov["geminiApiKey"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val legacyRouter = prov["openRouterApiKey"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val hasAny = listOf(legacyFree, legacyOpenAi, legacyAnthropic, legacyGemini, legacyRouter).any { it.isNotBlank() }
+            if (hasAny) {
+                val existing = vault.loadKeys()
+                vault.saveKeys(
+                    ProviderApiKeys(
+                        freeLlmApiKey = existing.freeLlmApiKey.ifBlank { legacyFree },
+                        openAiApiKey = existing.openAiApiKey.ifBlank { legacyOpenAi },
+                        anthropicApiKey = existing.anthropicApiKey.ifBlank { legacyAnthropic },
+                        geminiApiKey = existing.geminiApiKey.ifBlank { legacyGemini },
+                        openRouterApiKey = existing.openRouterApiKey.ifBlank { legacyRouter }
+                    )
+                )
+                // Re-write clean AppSettings without plaintext API keys
+                val clean = json.decodeFromString<AppSettings>(raw)
+                context.dataStore.edit { it[settingsKey] = json.encodeToString(clean) }
+            }
+        }
+    }
+
+    private suspend fun migrateLegacyJsonFilesIfNeeded() {
+        val legacyDir = File(context.filesDir, "prompt_optimizer")
+        if (!legacyDir.exists()) return
+        runCatching {
+            File(legacyDir, "library.json").takeIf { it.exists() }?.let { f ->
+                val list = json.decodeFromString<List<LibraryEntry>>(f.readText())
+                list.forEach { db.libraryDao().insert(it.toEntity()) }
+                f.delete()
+            }
+            File(legacyDir, "memory_projects.json").takeIf { it.exists() }?.let { f ->
+                val list = json.decodeFromString<List<MemoryProject>>(f.readText())
+                list.forEach { db.memoryDao().insertProject(it.toEntity()) }
+                f.delete()
+            }
+            File(legacyDir, "memory_entries.json").takeIf { it.exists() }?.let { f ->
+                val list = json.decodeFromString<List<MemoryEntry>>(f.readText())
+                list.forEach { db.memoryDao().insertMemory(it.toEntity()) }
+                f.delete()
+            }
+            File(legacyDir, "history.json").takeIf { it.exists() }?.let { f ->
+                val list = json.decodeFromString<List<HistoryEntry>>(f.readText())
+                list.forEach { db.historyDao().insert(it.toEntity()) }
+                f.delete()
+            }
+        }
+    }
+
+    // --- Settings & Hardware-Backed Keys ---
     suspend fun updateSettings(transform: (AppSettings) -> AppSettings) {
         context.dataStore.edit { prefs ->
             val current = prefs[settingsKey]
@@ -92,28 +171,87 @@ class PromptRepository(private val context: Context) {
 
     suspend fun getCurrentSettings(): AppSettings = settingsFlow.first()
 
+    suspend fun saveApiKeys(keys: ProviderApiKeys) {
+        vault.saveKeys(keys)
+        _apiKeys.value = keys
+    }
+
+    suspend fun getApiKeys(): ProviderApiKeys {
+        val loaded = vault.loadKeys()
+        _apiKeys.value = loaded
+        return loaded
+    }
+
+    // --- Sub-20ms Room FTS4 Search off Main Thread ---
+    suspend fun searchLibraryFts(query: String, labelFilter: String = ""): List<LibraryEntry> =
+        withContext(Dispatchers.IO) {
+            val trimmed = query.trim()
+            val results = if (trimmed.isEmpty()) {
+                db.libraryDao().getAll().map { it.toModel() }
+            } else {
+                val fts = PromptDatabase.buildFtsQuery(trimmed)
+                if (fts.isEmpty()) db.libraryDao().getAll().map { it.toModel() }
+                else runCatching { db.libraryDao().searchFts(fts).map { it.toModel() } }
+                    .getOrElse {
+                        val q = trimmed.lowercase()
+                        db.libraryDao().getAll().map { it.toModel() }.filter {
+                            it.title.lowercase().contains(q) || it.text.lowercase().contains(q) ||
+                                it.labels.any { l -> l.lowercase().contains(q) }
+                        }
+                    }
+            }
+            val label = labelFilter.trim()
+            if (label.isEmpty()) results
+            else results.filter { e -> e.labels.any { it.equals(label, ignoreCase = true) } }
+        }
+
+    suspend fun searchMemoriesFts(query: String, projectId: String): List<MemoryEntry> =
+        withContext(Dispatchers.IO) {
+            val trimmed = query.trim()
+            val now = System.currentTimeMillis()
+            val raw = if (trimmed.isEmpty()) {
+                db.memoryDao().getAllMemories().filter { projectId.isEmpty() || it.projectId == projectId }
+            } else {
+                val fts = PromptDatabase.buildFtsQuery(trimmed)
+                if (fts.isEmpty()) db.memoryDao().getAllMemories().filter { projectId.isEmpty() || it.projectId == projectId }
+                else runCatching { db.memoryDao().searchMemoriesFts(fts, projectId) }
+                    .getOrElse {
+                        val q = trimmed.lowercase()
+                        db.memoryDao().getAllMemories().filter {
+                            (projectId.isEmpty() || it.projectId == projectId) &&
+                                (it.title.lowercase().contains(q) || it.text.lowercase().contains(q))
+                        }
+                    }
+            }
+            raw.filter { it.expiresAt == 0L || it.expiresAt > now }.map { it.toModel() }
+        }
+
+    // --- Draft Auto-Save (Process Death Survival) ---
+    suspend fun saveDraft(key: String, content: String) = withContext(Dispatchers.IO) {
+        db.draftDao().upsert(DraftSnapshotEntity(key, content, System.currentTimeMillis()))
+    }
+
+    suspend fun loadDraft(key: String): String = withContext(Dispatchers.IO) {
+        db.draftDao().get(key).orEmpty()
+    }
+
     // --- Frameworks ---
-    suspend fun upsertFramework(framework: PromptFramework) {
-        val current = _frameworks.value.toMutableList()
-        val idx = current.indexOfFirst { it.id == framework.id }
-        if (idx >= 0) current[idx] = framework else current.add(framework)
-        _frameworks.value = current
-        writeJsonFile("frameworks.json", current)
+    suspend fun upsertFramework(framework: PromptFramework) = withContext(Dispatchers.IO) {
+        val count = db.frameworkDao().getAll().size
+        db.frameworkDao().insert(framework.toEntity(count))
     }
 
-    suspend fun deleteFramework(id: String) {
-        val updated = _frameworks.value.filterNot { it.id == id }
-        if (updated.isEmpty()) return
-        _frameworks.value = updated
-        writeJsonFile("frameworks.json", updated)
+    suspend fun deleteFramework(id: String) = withContext(Dispatchers.IO) {
+        if (db.frameworkDao().getAll().size <= 1) return@withContext
+        db.frameworkDao().deleteById(id)
     }
 
-    suspend fun resetFrameworks() {
-        _frameworks.value = PromptEngine.DEFAULT_FRAMEWORKS
-        writeJsonFile("frameworks.json", PromptEngine.DEFAULT_FRAMEWORKS)
+    suspend fun resetFrameworks() = withContext(Dispatchers.IO) {
+        db.frameworkDao().clearAll()
+        db.frameworkDao().insertAll(PromptEngine.DEFAULT_FRAMEWORKS.mapIndexed { i, fw -> fw.toEntity(i) })
     }
 
-    // --- Prompt Library ---
+    // --- Library CRUD ---
     suspend fun saveLibraryEntry(
         title: String,
         text: String,
@@ -121,7 +259,7 @@ class PromptRepository(private val context: Context) {
         labelsInput: String = "",
         framework: String = "",
         engine: String = ""
-    ): LibraryEntry {
+    ): LibraryEntry = withContext(Dispatchers.IO) {
         val body = text.trim().take(20000)
         val now = System.currentTimeMillis()
         val entry = LibraryEntry(
@@ -135,76 +273,54 @@ class PromptRepository(private val context: Context) {
             createdAt = now,
             updatedAt = now
         )
-        val updated = (listOf(entry) + _library.value).take(500)
-        _library.value = updated
-        writeJsonFile("library.json", updated)
-        return entry
+        db.libraryDao().insert(entry.toEntity())
+        entry
     }
 
-    suspend fun updateLibraryEntry(id: String, title: String, text: String, labelsInput: String) {
-        val now = System.currentTimeMillis()
-        val updated = _library.value.map { entry ->
-            if (entry.id == id) {
-                val body = text.trim().take(20000)
-                entry.copy(
-                    title = title.trim().ifBlank { PromptEngine.deriveTitle(body) }.take(120),
-                    text = body,
-                    labels = PromptEngine.normalizeLabels(labelsInput),
-                    updatedAt = now
-                )
-            } else entry
-        }.sortedByDescending { it.updatedAt }
-        _library.value = updated
-        writeJsonFile("library.json", updated)
-    }
-
-    suspend fun toggleFavoriteLibraryEntry(id: String) {
-        val now = System.currentTimeMillis()
-        val updated = _library.value.map { entry ->
-            if (entry.id == id) {
-                val hasFav = entry.labels.any { it.equals("Favorite", ignoreCase = true) }
-                val newLabels = if (hasFav) {
-                    entry.labels.filterNot { it.equals("Favorite", ignoreCase = true) }
-                } else {
-                    listOf("Favorite") + entry.labels
-                }
-                entry.copy(labels = newLabels.take(10), updatedAt = now)
-            } else entry
+    suspend fun updateLibraryEntry(id: String, title: String, text: String, labelsInput: String) =
+        withContext(Dispatchers.IO) {
+            val existing = db.libraryDao().getById(id) ?: return@withContext
+            val body = text.trim().take(20000)
+            val updated = existing.copy(
+                title = title.trim().ifBlank { PromptEngine.deriveTitle(body) }.take(120),
+                text = body,
+                labelsText = PromptEngine.normalizeLabels(labelsInput).joinToString(", "),
+                updatedAt = System.currentTimeMillis()
+            )
+            db.libraryDao().insert(updated)
         }
-        _library.value = updated
-        writeJsonFile("library.json", updated)
+
+    suspend fun toggleFavoriteLibraryEntry(id: String) = withContext(Dispatchers.IO) {
+        val existing = db.libraryDao().getById(id) ?: return@withContext
+        val labels = PromptEngine.normalizeLabels(existing.labelsText)
+        val hasFav = labels.any { it.equals("Favorite", ignoreCase = true) }
+        val nextLabels = if (hasFav) labels.filterNot { it.equals("Favorite", ignoreCase = true) }
+        else listOf("Favorite") + labels
+        db.libraryDao().insert(existing.copy(labelsText = nextLabels.take(10).joinToString(", "), updatedAt = System.currentTimeMillis()))
     }
 
-    suspend fun deleteLibraryEntry(id: String) {
-        val updated = _library.value.filterNot { it.id == id }
-        _library.value = updated
-        writeJsonFile("library.json", updated)
+    suspend fun deleteLibraryEntry(id: String) = withContext(Dispatchers.IO) {
+        db.libraryDao().deleteById(id)
     }
 
-    // --- Project Memory ---
-    suspend fun createMemoryProject(name: String): Result<MemoryProject> {
+    // --- Project Memory CRUD ---
+    suspend fun createMemoryProject(name: String): Result<MemoryProject> = withContext(Dispatchers.IO) {
         val cleaned = name.trim().take(70)
-        if (cleaned.isEmpty()) return Result.failure(IllegalArgumentException("Project name cannot be empty."))
+        if (cleaned.isEmpty()) return@withContext Result.failure(IllegalArgumentException("Project name cannot be empty."))
         if (SecretsGuard.hasCredentials(cleaned)) {
-            return Result.failure(IllegalArgumentException("Remove possible credentials from the project name."))
+            return@withContext Result.failure(IllegalArgumentException("Remove possible credentials from the project name."))
         }
-        if (_projects.value.any { it.name.equals(cleaned, ignoreCase = true) }) {
-            return Result.failure(IllegalArgumentException("A project with that name already exists."))
+        if (db.memoryDao().getAllProjects().any { it.name.equals(cleaned, ignoreCase = true) }) {
+            return@withContext Result.failure(IllegalArgumentException("A project with that name already exists."))
         }
         val project = MemoryProject(id = UUID.randomUUID().toString(), name = cleaned)
-        val updated = listOf(project) + _projects.value
-        _projects.value = updated
-        writeJsonFile("memory_projects.json", updated)
-        return Result.success(project)
+        db.memoryDao().insertProject(project.toEntity())
+        Result.success(project)
     }
 
-    suspend fun deleteMemoryProject(projectId: String) {
-        val updatedProjects = _projects.value.filterNot { it.id == projectId }
-        val updatedMemories = _memories.value.filterNot { it.projectId == projectId }
-        _projects.value = updatedProjects
-        _memories.value = updatedMemories
-        writeJsonFile("memory_projects.json", updatedProjects)
-        writeJsonFile("memory_entries.json", updatedMemories)
+    suspend fun deleteMemoryProject(projectId: String) = withContext(Dispatchers.IO) {
+        db.memoryDao().deleteMemoriesByProject(projectId)
+        db.memoryDao().deleteProject(projectId)
     }
 
     suspend fun addMemoryEntry(
@@ -213,14 +329,14 @@ class PromptRepository(private val context: Context) {
         text: String,
         type: String,
         isPrivate: Boolean
-    ): Result<MemoryEntry> {
+    ): Result<MemoryEntry> = withContext(Dispatchers.IO) {
         val cleanTitle = title.trim().take(140)
         val cleanText = text.trim().take(20000)
         if (cleanTitle.isEmpty() || cleanText.isEmpty()) {
-            return Result.failure(IllegalArgumentException("Title and content are required."))
+            return@withContext Result.failure(IllegalArgumentException("Title and content are required."))
         }
         if (SecretsGuard.hasCredentials(cleanTitle) || SecretsGuard.hasCredentials(cleanText)) {
-            return Result.failure(IllegalArgumentException("Possible credentials detected. Remove secrets before saving to memory."))
+            return@withContext Result.failure(IllegalArgumentException("Possible credentials detected. Remove secrets before saving."))
         }
         val entry = MemoryEntry(
             id = UUID.randomUUID().toString(),
@@ -230,27 +346,20 @@ class PromptRepository(private val context: Context) {
             type = type,
             isPrivate = isPrivate
         )
-        val updated = listOf(entry) + _memories.value
-        _memories.value = updated
-        writeJsonFile("memory_entries.json", updated)
-        return Result.success(entry)
+        db.memoryDao().insertMemory(entry.toEntity())
+        Result.success(entry)
     }
 
-    suspend fun toggleMemoryPrivacy(entryId: String) {
-        val updated = _memories.value.map { e ->
-            if (e.id == entryId) e.copy(isPrivate = !e.isPrivate, updatedAt = System.currentTimeMillis()) else e
-        }
-        _memories.value = updated
-        writeJsonFile("memory_entries.json", updated)
+    suspend fun toggleMemoryPrivacy(entryId: String) = withContext(Dispatchers.IO) {
+        val existing = db.memoryDao().getMemoryById(entryId) ?: return@withContext
+        db.memoryDao().insertMemory(existing.copy(isPrivate = !existing.isPrivate, updatedAt = System.currentTimeMillis()))
     }
 
-    suspend fun deleteMemoryEntry(entryId: String) {
-        val updated = _memories.value.filterNot { it.id == entryId }
-        _memories.value = updated
-        writeJsonFile("memory_entries.json", updated)
+    suspend fun deleteMemoryEntry(entryId: String) = withContext(Dispatchers.IO) {
+        db.memoryDao().deleteMemory(entryId)
     }
 
-    // --- History (with PII redaction) ---
+    // --- History ---
     suspend fun recordHistory(
         original: String,
         optimized: String,
@@ -258,7 +367,7 @@ class PromptRepository(private val context: Context) {
         frameworkName: String,
         engineId: String,
         score: Int?
-    ) {
+    ): HistoryEntry = withContext(Dispatchers.IO) {
         val entry = HistoryEntry(
             id = UUID.randomUUID().toString(),
             original = SecretsGuard.privateHistoryText(original),
@@ -266,35 +375,219 @@ class PromptRepository(private val context: Context) {
             frameworkId = frameworkId,
             frameworkName = frameworkName,
             engineId = engineId,
-            score = score
+            score = score,
+            createdAt = System.currentTimeMillis()
         )
-        val updated = (listOf(entry) + _history.value).take(100)
-        _history.value = updated
-        writeJsonFile("history.json", updated)
+        db.historyDao().insert(entry.toEntity())
+        entry
     }
 
-    suspend fun clearHistory() {
-        _history.value = emptyList()
-        writeJsonFile("history.json", emptyList<HistoryEntry>())
+    suspend fun clearHistory() = withContext(Dispatchers.IO) {
+        db.historyDao().clearAll()
     }
 
-    // --- Email Writing Styles ---
-    suspend fun saveEmailStyle(preset: EmailStylePreset) {
-        val updated = _emailStyles.value.map { if (it.id == preset.id) preset else it }
-        _emailStyles.value = updated
-        writeJsonFile("email_styles.json", updated)
+    // --- Email Styles ---
+    suspend fun saveEmailStyle(preset: EmailStylePreset) = withContext(Dispatchers.IO) {
+        db.emailStyleDao().insert(preset.toEntity())
     }
 
-    private suspend inline fun <reified T> readJsonFile(name: String): T? = withContext(Dispatchers.IO) {
-        val file = File(storeDir, name)
-        if (!file.exists()) return@withContext null
-        runCatching { json.decodeFromString<T>(file.readText()) }.getOrNull()
+    // --- Cloud Snapshot Mirroring into Local Room (keeps Room FTS4 & Quick Tile fresh) ---
+    suspend fun mirrorLibraryFromCloud(entries: List<LibraryEntry>) = withContext(Dispatchers.IO) {
+        val existingById = db.libraryDao().getAll().associateBy { it.id }
+        entries.forEach { item ->
+            val rowId = existingById[item.id]?.rowId ?: 0L
+            db.libraryDao().insert(item.toEntity(rowId))
+        }
     }
 
-    private suspend inline fun <reified T> writeJsonFile(name: String, data: T) = withContext(Dispatchers.IO) {
-        val target = File(storeDir, name)
-        val tmp = File(storeDir, "$name.tmp")
-        tmp.writeText(json.encodeToString(data))
-        tmp.renameTo(target)
+    suspend fun mirrorMemoryProjectsFromCloud(items: List<MemoryProject>) = withContext(Dispatchers.IO) {
+        items.forEach { db.memoryDao().insertProject(it.toEntity()) }
     }
+
+    suspend fun mirrorMemoriesFromCloud(items: List<MemoryEntry>) = withContext(Dispatchers.IO) {
+        val existingById = db.memoryDao().getAllMemories().associateBy { it.id }
+        items.forEach { item ->
+            val rowId = existingById[item.id]?.rowId ?: 0L
+            db.memoryDao().insertMemory(item.toEntity(rowId))
+        }
+    }
+
+    suspend fun mirrorFrameworksFromCloud(items: List<PromptFramework>) = withContext(Dispatchers.IO) {
+        items.forEachIndexed { idx, fw ->
+            db.frameworkDao().insert(fw.toEntity(idx + 100))
+        }
+    }
+
+    suspend fun mirrorEmailStylesFromCloud(items: List<EmailStylePreset>) = withContext(Dispatchers.IO) {
+        items.forEach { db.emailStyleDao().insert(it.toEntity()) }
+    }
+
+    suspend fun mirrorHistoryFromCloud(items: List<HistoryEntry>) = withContext(Dispatchers.IO) {
+        items.forEach { db.historyDao().insert(it.toEntity()) }
+    }
+
+    suspend fun getLibraryById(id: String): LibraryEntry? = withContext(Dispatchers.IO) {
+        db.libraryDao().getById(id)?.toModel()
+    }
+
+    suspend fun getMemoryById(id: String): MemoryEntry? = withContext(Dispatchers.IO) {
+        db.memoryDao().getMemoryById(id)?.toModel()
+    }
+
+    // --- SAF Lossless Backup Export & Import ---
+    suspend fun exportBackupJson(passphrase: String? = null): String = withContext(Dispatchers.IO) {
+        val bundle = BackupBundleV2(
+            schemaVersion = 2,
+            exportedAt = System.currentTimeMillis(),
+            includesApiKeys = false,
+            library = db.libraryDao().getAll().map { it.toModel() },
+            frameworks = db.frameworkDao().getAll().map { it.toModel() },
+            memoryProjects = db.memoryDao().getAllProjects().map { it.toModel() },
+            memoryEntries = db.memoryDao().getAllMemories().map { it.toModel() },
+            emailStyles = db.emailStyleDao().getAll().map { it.toModel() },
+            history = db.historyDao().getAll().map { it.toModel() }
+        )
+        BackupManager.exportToJson(bundle, vault, passphrase)
+    }
+
+    fun isEncryptedBackup(rawText: String): Boolean = BackupManager.isEncrypted(rawText, vault)
+
+    suspend fun importBackupJson(
+        rawText: String,
+        strategy: BackupConflictStrategy,
+        passphrase: String? = null
+    ): ImportSummary = withContext(Dispatchers.IO) {
+        val bundle = BackupManager.parseBundle(rawText, vault, passphrase)
+        var libCount = 0
+        var projCount = 0
+        var memCount = 0
+        var fwCount = 0
+        var styleCount = 0
+        var histCount = 0
+        var skipped = 0
+
+        val existingLibIds = db.libraryDao().getAll().associateBy { it.id }
+        for (entry in bundle.library) {
+            val existing = existingLibIds[entry.id]
+            val targetId = BackupManager.resolveConflictId(entry.id, existing != null, strategy)
+            if (targetId == null) {
+                skipped++
+            } else {
+                val entity = entry.copy(id = targetId).toEntity(rowId = if (targetId == existing?.id) existing.rowId else 0)
+                db.libraryDao().insert(entity)
+                libCount++
+            }
+        }
+
+        val existingProjIds = db.memoryDao().getAllProjects().map { it.id }.toSet()
+        val projectIdMap = HashMap<String, String>()
+        for (proj in bundle.memoryProjects) {
+            val targetId = BackupManager.resolveConflictId(proj.id, proj.id in existingProjIds, strategy)
+            if (targetId == null) {
+                projectIdMap[proj.id] = proj.id
+                skipped++
+            } else {
+                projectIdMap[proj.id] = targetId
+                db.memoryDao().insertProject(proj.copy(id = targetId).toEntity())
+                projCount++
+            }
+        }
+
+        val existingMems = db.memoryDao().getAllMemories().associateBy { it.id }
+        for (mem in bundle.memoryEntries) {
+            val existing = existingMems[mem.id]
+            val targetId = BackupManager.resolveConflictId(mem.id, existing != null, strategy)
+            val resolvedProject = projectIdMap[mem.projectId] ?: mem.projectId
+            if (targetId == null || resolvedProject.isBlank()) {
+                skipped++
+            } else {
+                val entity = mem.copy(id = targetId, projectId = resolvedProject)
+                    .toEntity(rowId = if (targetId == existing?.id) existing.rowId else 0)
+                db.memoryDao().insertMemory(entity)
+                memCount++
+            }
+        }
+
+        val existingFws = db.frameworkDao().getAll().associateBy { it.id }
+        var fwOrder = existingFws.size
+        for (fw in bundle.frameworks) {
+            val exists = existingFws.containsKey(fw.id)
+            val targetId = BackupManager.resolveConflictId(fw.id, exists, strategy)
+            if (targetId == null) {
+                skipped++
+            } else {
+                db.frameworkDao().insert(fw.copy(id = targetId).toEntity(fwOrder++))
+                fwCount++
+            }
+        }
+
+        val existingStyles = db.emailStyleDao().getAll().associateBy { it.id }
+        for (style in bundle.emailStyles) {
+            val exists = existingStyles.containsKey(style.id)
+            if (exists && strategy == BackupConflictStrategy.SKIP) {
+                skipped++
+            } else {
+                val id = if (exists && strategy == BackupConflictStrategy.KEEP_BOTH) "${style.id}_imported" else style.id
+                db.emailStyleDao().insert(style.copy(id = id).toEntity())
+                styleCount++
+            }
+        }
+
+        val existingHistIds = db.historyDao().getAll().map { it.id }.toSet()
+        for (h in bundle.history) {
+            val targetId = BackupManager.resolveConflictId(h.id, h.id in existingHistIds, strategy)
+            if (targetId == null) skipped++
+            else {
+                db.historyDao().insert(h.copy(id = targetId).toEntity())
+                histCount++
+            }
+        }
+
+        ImportSummary(libCount, projCount, memCount, fwCount, styleCount, histCount, skipped)
+    }
+
+    // --- Entity Mappers ---
+    private fun LibraryEntity.toModel() = LibraryEntry(
+        id = id, title = title, text = text, original = original,
+        labels = PromptEngine.normalizeLabels(labelsText), framework = framework,
+        engine = engine, createdAt = createdAt, updatedAt = updatedAt
+    )
+
+    private fun LibraryEntry.toEntity(rowId: Long = 0) = LibraryEntity(
+        rowId = rowId, id = id, title = title, text = text, original = original,
+        labelsText = labels.joinToString(", "), framework = framework, engine = engine,
+        createdAt = createdAt, updatedAt = updatedAt
+    )
+
+    private fun MemoryProjectEntity.toModel() = MemoryProject(id, name, createdAt, updatedAt)
+    private fun MemoryProject.toEntity() = MemoryProjectEntity(id, name, createdAt, updatedAt)
+
+    private fun MemoryEntity.toModel() = MemoryEntry(
+        id = id, projectId = projectId, title = title, text = text, type = type,
+        source = source, isPrivate = isPrivate, isArchived = isArchived,
+        expiresAt = expiresAt, createdAt = createdAt, updatedAt = updatedAt
+    )
+
+    private fun MemoryEntry.toEntity(rowId: Long = 0) = MemoryEntity(
+        rowId = rowId, id = id, projectId = projectId, title = title, text = text,
+        type = type, source = source, isPrivate = isPrivate, isArchived = isArchived,
+        expiresAt = expiresAt, createdAt = createdAt, updatedAt = updatedAt
+    )
+
+    private fun HistoryEntity.toModel() = HistoryEntry(id, original, optimized, frameworkId, frameworkName, engineId, score, createdAt)
+    private fun HistoryEntry.toEntity() = HistoryEntity(id, original, optimized, frameworkId, frameworkName, engineId, score, createdAt)
+
+    private fun FrameworkEntity.toModel() = PromptFramework(id, name, emoji, tagline, systemPrompt, template, isDefault)
+    private fun PromptFramework.toEntity(order: Int) = FrameworkEntity(id, name, emoji, tagline, systemPrompt, template, isDefault, order)
+
+    private fun EmailStyleEntity.toModel() = EmailStylePreset(
+        id = id,
+        name = name,
+        instructions = instructions,
+        samples = runCatching { json.decodeFromString<List<EmailStyleSample>>(samplesJson) }.getOrDefault(emptyList())
+    )
+
+    private fun EmailStylePreset.toEntity() = EmailStyleEntity(
+        id = id, name = name, instructions = instructions, samplesJson = json.encodeToString(samples)
+    )
 }

@@ -176,18 +176,31 @@ data class EmailStylePreset(
     val samples: List<EmailStyleSample> = emptyList()
 )
 
+/**
+ * Hardware-backed API key bundle stored ONLY in Android Keystore via SecureKeyVault.
+ * Never serialized into plain DataStore or logged.
+ */
+@Serializable
+data class ProviderApiKeys(
+    val freeLlmApiKey: String = "",
+    val openAiApiKey: String = "",
+    val anthropicApiKey: String = "",
+    val geminiApiKey: String = "",
+    val openRouterApiKey: String = ""
+) {
+    override fun toString(): String = "ProviderApiKeys(redacted)"
+}
+
+/**
+ * Non-secret provider routing settings safe for DataStore preferences.
+ */
 @Serializable
 data class ProviderSettings(
     val freeLlmApiUrl: String = "http://127.0.0.1:31415",
-    val freeLlmApiKey: String = "",
     val freeLlmApiModel: String = "auto",
-    val openAiApiKey: String = "",
     val openAiModel: String = "gpt-4o-mini",
-    val anthropicApiKey: String = "",
     val anthropicModel: String = "claude-3-5-sonnet-latest",
-    val geminiApiKey: String = "",
     val geminiModel: String = "gemini-2.5-flash",
-    val openRouterApiKey: String = "",
     val openRouterModel: String = "openrouter/auto",
     val timeoutSeconds: Int = 45
 )
@@ -205,5 +218,18 @@ data class AppSettings(
     val advancedMode: Boolean = false,
     val saveHistory: Boolean = true,
     val maskPiiBeforeSending: Boolean = true,
+    val securePrivateMemoryScreen: Boolean = true,
     val provider: ProviderSettings = ProviderSettings()
+)
+
+enum class BackupConflictStrategy(val label: String, val description: String) {
+    SKIP("Skip existing", "Keep your current Android entries untouched when IDs or titles match."),
+    OVERWRITE("Overwrite", "Replace matching entries with the imported version."),
+    KEEP_BOTH("Keep both", "Import conflicting items as new copies without losing either.")
+}
+
+data class SmartShareBanner(
+    val text: String,
+    val subject: String = "",
+    val detectedAsEmail: Boolean
 )

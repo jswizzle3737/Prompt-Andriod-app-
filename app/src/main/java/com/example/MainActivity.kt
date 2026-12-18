@@ -5,19 +5,16 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.viewModels
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -49,8 +46,10 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,18 +59,30 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.createSavedStateHandle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.example.data.PromptRepository
+import com.example.firebase.FirestoreSyncRepository
+import com.example.firebase.authStateFlow
+import com.example.firebase.signOutFromGoogle
+import com.example.model.AppSettings
 import com.example.model.EngineType
 import com.example.ui.components.HistoryDialog
 import com.example.ui.components.ThemePickerDialog
 import com.example.ui.components.ThemeSwatchDots
 import com.example.ui.components.copyToClipboard
+import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.EmailScreen
 import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.MemoryScreen
@@ -81,6 +92,10 @@ import com.example.ui.theme.LocalExtendedColors
 import com.example.ui.theme.PromptOptimizerTheme
 import com.example.ui.theme.findPromptTheme
 import com.example.viewmodel.AppViewModel
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.Serializable
 
 @Serializable object StudioRoute
@@ -105,33 +120,61 @@ private val NAV_TABS = listOf(
     NavTab(SettingsRoute, R.string.nav_settings, Icons.Filled.Settings, Icons.Outlined.Settings, "nav_settings")
 )
 
+private data class IncomingSharePayload(
+    val text: String,
+    val subject: String
+)
+
 class MainActivity : ComponentActivity() {
 
-    private val appViewModel: AppViewModel by viewModels()
+    private val incomingShareFlow = MutableStateFlow<IncomingSharePayload?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        handleIncomingShareIntent(intent)
+        captureIncomingShareIntent(intent)
 
         setContent {
-            val settings by appViewModel.settings.collectAsStateWithLifecycle()
-            PromptOptimizerTheme(themeId = settings.themeId) {
-                PromptOptimizerApp(viewModel = appViewModel)
+            val auth = remember { Firebase.auth }
+            val currentUser by auth.authStateFlow()
+                .collectAsStateWithLifecycle(initialValue = auth.currentUser)
+
+            val themeRepo = remember { PromptRepository(applicationContext) }
+            val preAuthSettings by themeRepo.settingsFlow
+                .collectAsStateWithLifecycle(initialValue = AppSettings())
+
+            val pendingShare by incomingShareFlow.collectAsStateWithLifecycle()
+
+            PromptOptimizerTheme(themeId = preAuthSettings.themeId) {
+                val user = currentUser
+                if (user == null) {
+                    // Mandatory Auth Gating: Feature ViewModels & Firestore listeners never start unauthenticated
+                    AuthScreen(onAuthSuccess = { /* authStateFlow updates automatically */ })
+                } else {
+                    key(user.uid) {
+                        AuthenticatedPromptOptimizerShell(
+                            currentUserId = user.uid,
+                            userEmail = user.email,
+                            incomingShare = pendingShare,
+                            onConsumeIncomingShare = { incomingShareFlow.value = null }
+                        )
+                    }
+                }
             }
         }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        handleIncomingShareIntent(intent)
+        captureIncomingShareIntent(intent)
     }
 
-    private fun handleIncomingShareIntent(intent: Intent?) {
+    private fun captureIncomingShareIntent(intent: Intent?) {
         if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
-            val shared = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()
-            if (!shared.isNullOrEmpty()) {
-                appViewModel.loadTextIntoStudio(shared)
+            val shared = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
+            val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT)?.trim().orEmpty()
+            if (shared.isNotEmpty()) {
+                incomingShareFlow.value = IncomingSharePayload(shared, subject)
             }
         }
     }
@@ -139,25 +182,91 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun PromptOptimizerApp(viewModel: AppViewModel) {
+private fun AuthenticatedPromptOptimizerShell(
+    currentUserId: String,
+    userEmail: String?,
+    incomingShare: IncomingSharePayload?,
+    onConsumeIncomingShare: () -> Unit
+) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+
+    val viewModel: AppViewModel = viewModel(
+        key = currentUserId,
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY])
+                val savedState = createSavedStateHandle()
+                val databaseId = app.getString(R.string.firestore_database_id)
+                val firestore = FirebaseFirestore.getInstance(databaseId)
+                AppViewModel(
+                    repository = PromptRepository(app.applicationContext),
+                    firestoreSync = FirestoreSyncRepository(firestore),
+                    currentUserId = currentUserId,
+                    savedStateHandle = savedState
+                )
+            }
+        }
+    )
+
     val navController = rememberNavController()
     val snackbarHostState = remember { SnackbarHostState() }
 
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val apiKeys by viewModel.apiKeys.collectAsStateWithLifecycle()
+    val cloudSyncState by viewModel.cloudSyncState.collectAsStateWithLifecycle()
     val studioState by viewModel.studio.collectAsStateWithLifecycle()
     val emailState by viewModel.email.collectAsStateWithLifecycle()
     val frameworks by viewModel.frameworks.collectAsStateWithLifecycle()
-    val library by viewModel.library.collectAsStateWithLifecycle()
+    val allLibrary by viewModel.library.collectAsStateWithLifecycle()
+    val filteredLibrary by viewModel.filteredLibrary.collectAsStateWithLifecycle()
+    val libraryQuery by viewModel.libraryQuery.collectAsStateWithLifecycle()
+    val libraryLabel by viewModel.libraryLabelFilter.collectAsStateWithLifecycle()
+    val templateVarDrafts by viewModel.templateVarDrafts.collectAsStateWithLifecycle()
     val projects by viewModel.projects.collectAsStateWithLifecycle()
-    val memories by viewModel.memories.collectAsStateWithLifecycle()
+    val allMemories by viewModel.memories.collectAsStateWithLifecycle()
+    val filteredMemories by viewModel.filteredMemories.collectAsStateWithLifecycle()
+    val selectedMemoryProject by viewModel.memoryProjectFilter.collectAsStateWithLifecycle()
+    val memoryQuery by viewModel.memoryQuery.collectAsStateWithLifecycle()
     val history by viewModel.history.collectAsStateWithLifecycle()
     val emailStyles by viewModel.emailStyles.collectAsStateWithLifecycle()
     val connectionTestStatus by viewModel.connectionTestStatus.collectAsStateWithLifecycle()
+    val smartShareBanner by viewModel.smartShareBanner.collectAsStateWithLifecycle()
+    val pendingNavRoute by viewModel.pendingNavRoute.collectAsStateWithLifecycle()
     val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
 
     var showThemePicker by remember { mutableStateOf(false) }
     var showHistory by remember { mutableStateOf(false) }
+
+    fun navigateToTab(route: Any) {
+        navController.navigate(route) {
+            popUpTo(navController.graph.findStartDestination().id) {
+                saveState = true
+            }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+
+    LaunchedEffect(incomingShare) {
+        val share = incomingShare ?: return@LaunchedEffect
+        viewModel.handleIncomingShare(share.text, share.subject)
+        onConsumeIncomingShare()
+    }
+
+    LaunchedEffect(pendingNavRoute) {
+        when (pendingNavRoute) {
+            AppViewModel.ROUTE_EMAIL -> {
+                navigateToTab(EmailRoute)
+                viewModel.consumePendingNavRoute()
+            }
+            AppViewModel.ROUTE_STUDIO -> {
+                navigateToTab(StudioRoute)
+                viewModel.consumePendingNavRoute()
+            }
+        }
+    }
 
     LaunchedEffect(toastMessage) {
         val msg = toastMessage ?: return@LaunchedEffect
@@ -170,16 +279,6 @@ private fun PromptOptimizerApp(viewModel: AppViewModel) {
     val activeThemeSpec = findPromptTheme(settings.themeId)
     val activeEngine = EngineType.fromId(settings.engineId)
     val ext = LocalExtendedColors.current
-
-    fun navigateToTab(route: Any) {
-        navController.navigate(route) {
-            popUpTo(navController.graph.findStartDestination().id) {
-                saveState = true
-            }
-            launchSingleTop = true
-            restoreState = true
-        }
-    }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useNavRail = maxWidth >= 600.dp
@@ -292,12 +391,13 @@ private fun PromptOptimizerApp(viewModel: AppViewModel) {
                         modifier = Modifier.fillMaxSize()
                     ) {
                         composable<StudioRoute> {
-                            val attachable = remember(memories) { memories.filter { !it.isPrivate && !it.isArchived } }
+                            val attachable = remember(allMemories) { allMemories.filter { !it.isPrivate && !it.isArchived } }
                             StudioScreen(
                                 state = studioState,
                                 settings = settings,
                                 frameworks = frameworks,
                                 attachableMemories = attachable,
+                                smartShareBanner = smartShareBanner,
                                 onDraftChange = viewModel::updateDraft,
                                 onRedactSecrets = viewModel::redactDraftSecrets,
                                 onClear = viewModel::clearStudio,
@@ -306,19 +406,32 @@ private fun PromptOptimizerApp(viewModel: AppViewModel) {
                                 onSelectIntensity = viewModel::selectIntensity,
                                 onSelectTargetProfile = viewModel::selectTargetProfile,
                                 onSelectProfile = viewModel::selectProfile,
-                                onToggleAdvanced = viewModel::setAdvancedMode,
-                                onToggleDiff = viewModel::toggleDiffView,
+                                onSetShowDiff = viewModel::setShowDiff,
+                                onAcceptResult = viewModel::acceptOptimizedResult,
+                                onRevertResult = viewModel::revertToOriginalDraft,
                                 onSelectVersion = viewModel::selectVersion,
                                 onToggleMemory = viewModel::toggleAttachedMemory,
                                 onOptimize = { quickAction -> viewModel.runOptimize(quickAction) },
+                                onCancelStream = viewModel::cancelStudioStream,
+                                onOfflineFallback = viewModel::runOfflineFallback,
                                 onRunWorkflow = viewModel::runWorkflow,
                                 onSaveToLibrary = viewModel::saveCurrentToLibrary,
+                                onSwitchShareToEmail = viewModel::routeShareToEmail,
+                                onDismissShareBanner = viewModel::dismissSmartShare,
                                 onToast = viewModel::showToast
                             )
                         }
                         composable<LibraryRoute> {
                             LibraryScreen(
-                                entries = library,
+                                allEntries = allLibrary,
+                                filteredEntries = filteredLibrary,
+                                searchQuery = libraryQuery,
+                                activeLabel = libraryLabel,
+                                templateVarDrafts = templateVarDrafts,
+                                onSearchChange = viewModel::updateLibrarySearch,
+                                onLabelFilterChange = viewModel::updateLibraryLabelFilter,
+                                onUpdateTemplateVar = viewModel::updateTemplateVariable,
+                                onClearTemplateVars = viewModel::clearTemplateVariables,
                                 onAddPrompt = viewModel::addLibraryPrompt,
                                 onUpdatePrompt = viewModel::updateLibraryPrompt,
                                 onToggleFavorite = viewModel::toggleFavorite,
@@ -333,8 +446,14 @@ private fun PromptOptimizerApp(viewModel: AppViewModel) {
                         composable<MemoryRoute> {
                             MemoryScreen(
                                 projects = projects,
-                                memories = memories,
+                                allMemories = allMemories,
+                                filteredMemories = filteredMemories,
+                                selectedProjectId = selectedMemoryProject,
+                                searchQuery = memoryQuery,
                                 attachedMemoryIds = studioState.attachedMemoryIds,
+                                secureScreenEnabled = settings.securePrivateMemoryScreen,
+                                onSelectProject = viewModel::updateMemoryProjectFilter,
+                                onSearchChange = viewModel::updateMemorySearch,
                                 onCreateProject = viewModel::createProject,
                                 onDeleteProject = viewModel::deleteProject,
                                 onAddMemory = viewModel::addMemory,
@@ -346,33 +465,53 @@ private fun PromptOptimizerApp(viewModel: AppViewModel) {
                         composable<EmailRoute> {
                             EmailScreen(
                                 state = emailState,
+                                settings = settings,
                                 styles = emailStyles,
+                                smartShareBanner = smartShareBanner,
                                 onSelectStyle = viewModel::selectEmailStyle,
                                 onIncomingChange = viewModel::updateEmailIncoming,
                                 onNotesChange = viewModel::updateEmailNotes,
                                 onDraftChange = viewModel::updateEmailDraft,
                                 onSaveStyleInstructions = viewModel::saveEmailStyleInstructions,
                                 onApplyLearnedTrait = viewModel::applyLearnedEmailTrait,
-                                onRunTask = viewModel::runEmailTask,
+                                onRunTask = { task -> viewModel.runEmailTask(task) },
+                                onCancelStream = viewModel::cancelEmailStream,
+                                onOfflineFallback = viewModel::runEmailOfflineFallback,
                                 onClear = viewModel::clearEmailWorkspace,
+                                onSwitchShareToStudio = viewModel::routeShareToStudio,
+                                onDismissShareBanner = viewModel::dismissSmartShare,
                                 onToast = viewModel::showToast
                             )
                         }
                         composable<SettingsRoute> {
                             SettingsScreen(
+                                userEmail = userEmail,
+                                cloudSyncState = cloudSyncState,
                                 settings = settings,
+                                apiKeys = apiKeys,
                                 frameworks = frameworks,
                                 connectionTestStatus = connectionTestStatus,
+                                onSignOut = {
+                                    signOutFromGoogle(
+                                        credentialManager = credentialManager,
+                                        scope = scope
+                                    )
+                                },
                                 onSelectTheme = viewModel::setTheme,
                                 onSelectEngine = viewModel::setEngine,
-                                onSaveProvider = viewModel::saveProviderSettings,
+                                onSaveProviderAndKeys = viewModel::saveProviderAndKeys,
                                 onTestConnection = viewModel::testProviderConnection,
                                 onToggleSaveHistory = viewModel::setSaveHistory,
                                 onToggleMaskPii = viewModel::setMaskPii,
+                                onToggleSecureMemoryScreen = viewModel::setSecurePrivateMemoryScreen,
                                 onClearHistory = viewModel::clearHistory,
                                 onSaveFramework = viewModel::upsertCustomFramework,
                                 onDeleteFramework = viewModel::deleteFramework,
-                                onResetFrameworks = viewModel::resetDefaultFrameworks
+                                onResetFrameworks = viewModel::resetDefaultFrameworks,
+                                onExportBackupJson = viewModel::exportBackupJson,
+                                onIsEncryptedBackup = viewModel::isEncryptedBackup,
+                                onImportBackupJson = viewModel::importBackupJson,
+                                onToast = viewModel::showToast
                             )
                         }
                     }
@@ -397,7 +536,7 @@ private fun PromptOptimizerApp(viewModel: AppViewModel) {
                 navigateToTab(StudioRoute)
             },
             onCopy = { text ->
-                copyToClipboard(context, "History Prompt", text)
+                copyToClipboard(context, "History Prompt", text, isSensitive = true)
                 viewModel.showToast("Copied from history")
             },
             onClear = viewModel::clearHistory,

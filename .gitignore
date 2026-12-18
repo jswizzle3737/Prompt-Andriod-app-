@@ -1,5 +1,17 @@
-# Build output (node package.mjs)
-dist/
+# Android / Gradle build outputs
+.gradle/
+build/
+app/build/
+.build-outputs/
+.kotlin/
+*.iml
+.idea/
+local.properties
+
+# Ephemeral Firebase CLI logs
+*-debug.log
+firestore-debug.log
+firebase-debug.log
 
 # Local OS metadata
 .DS_Store

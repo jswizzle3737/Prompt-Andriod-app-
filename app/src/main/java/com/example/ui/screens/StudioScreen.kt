@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,6 +15,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -23,25 +26,32 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.Cancel
 import androidx.compose.material.icons.outlined.Clear
-import androidx.compose.material.icons.outlined.CompareArrows
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.outlined.OfflineBolt
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.Undo
+import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
@@ -50,6 +60,7 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -57,18 +68,23 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.domain.PromptEngine
 import com.example.domain.ScorerAndDiff
 import com.example.model.AppSettings
+import com.example.model.EngineType
 import com.example.model.MemoryEntry
 import com.example.model.OptimizationIntensity
 import com.example.model.PromptFramework
+import com.example.model.SmartShareBanner
 import com.example.ui.components.SaveToLibraryDialog
 import com.example.ui.components.ScoreBadge
 import com.example.ui.components.SectionLabelRow
@@ -78,13 +94,14 @@ import com.example.ui.components.sharePlainText
 import com.example.ui.theme.LocalExtendedColors
 import com.example.viewmodel.StudioUiState
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun StudioScreen(
     state: StudioUiState,
     settings: AppSettings,
     frameworks: List<PromptFramework>,
     attachableMemories: List<MemoryEntry>,
+    smartShareBanner: SmartShareBanner?,
     onDraftChange: (String) -> Unit,
     onRedactSecrets: () -> Unit,
     onClear: () -> Unit,
@@ -93,24 +110,46 @@ fun StudioScreen(
     onSelectIntensity: (OptimizationIntensity) -> Unit,
     onSelectTargetProfile: (String) -> Unit,
     onSelectProfile: (String) -> Unit,
-    onToggleAdvanced: (Boolean) -> Unit,
-    onToggleDiff: () -> Unit,
+    onSetShowDiff: (Boolean) -> Unit,
+    onAcceptResult: () -> Unit,
+    onRevertResult: () -> Unit,
     onSelectVersion: (Int) -> Unit,
     onToggleMemory: (String) -> Unit,
     onOptimize: (quickActionId: String?) -> Unit,
+    onCancelStream: () -> Unit,
+    onOfflineFallback: () -> Unit,
     onRunWorkflow: (String) -> Unit,
     onSaveToLibrary: (title: String, labels: String) -> Unit,
+    onSwitchShareToEmail: () -> Unit,
+    onDismissShareBanner: () -> Unit,
     onToast: (String) -> Unit
 ) {
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     val ext = LocalExtendedColors.current
+    val activeEngine = EngineType.fromId(settings.engineId)
+
     var showSaveDialog by remember { mutableStateOf(false) }
+    var showControlsSheet by remember { mutableStateOf(false) }
 
     val draftWords = remember(state.draft) { ScorerAndDiff.wordCount(state.draft) }
     val draftTokens = remember(state.draft) { ScorerAndDiff.estimateTokens(state.draft) }
 
+    val activeFrameworkLabel = remember(state.selectedFrameworkId, frameworks) {
+        if (state.selectedFrameworkId == "auto") "Auto"
+        else frameworks.find { it.id == state.selectedFrameworkId }?.name ?: "Auto"
+    }
+    val activeModeLabel = remember(state.selectedModeId) {
+        PromptEngine.MODES.find { it.id == state.selectedModeId }?.name ?: "Auto"
+    }
+    val activeTargetLabel = remember(state.selectedTargetProfileId) {
+        PromptEngine.TARGET_PROFILES.find { it.id == state.selectedTargetProfileId }?.name
+    }
+
     Box(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .imePadding(),
         contentAlignment = Alignment.TopCenter
     ) {
         Column(
@@ -119,42 +158,79 @@ fun StudioScreen(
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Simple vs Advanced mode bar
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                SingleChoiceSegmentedButtonRow {
-                    SegmentedButton(
-                        selected = !settings.advancedMode,
-                        onClick = { onToggleAdvanced(false) },
-                        shape = SegmentedButtonDefaults.itemShape(0, 2),
-                        modifier = Modifier.testTag("mode_simple_button")
-                    ) { Text("Simple") }
-                    SegmentedButton(
-                        selected = settings.advancedMode,
-                        onClick = { onToggleAdvanced(true) },
-                        shape = SegmentedButtonDefaults.itemShape(1, 2),
-                        modifier = Modifier.testTag("mode_advanced_button")
-                    ) { Text("Advanced") }
-                }
-
-                if (state.draft.isNotEmpty() || state.resultText.isNotEmpty()) {
-                    TextButton(
-                        onClick = onClear,
-                        modifier = Modifier.testTag("studio_clear_button")
+            // Smart Share Routing Banner (One-tap switch between Optimizer Studio & Email Replies)
+            AnimatedVisibility(visible = smartShareBanner != null) {
+                smartShareBanner?.let { banner ->
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = ext.accentSoft,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f))
                     ) {
-                        Icon(Icons.Outlined.Clear, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(stringResource(R.string.action_clear))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Email,
+                                contentDescription = null,
+                                tint = ext.accentFg,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "Shared text loaded. Need an email reply instead?",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = ext.accentFg,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(
+                                onClick = onSwitchShareToEmail,
+                                modifier = Modifier.testTag("smart_share_to_email_button")
+                            ) {
+                                Text("Email Studio")
+                            }
+                            IconButton(onClick = onDismissShareBanner) {
+                                Icon(Icons.Outlined.Clear, contentDescription = "Dismiss share notice", modifier = Modifier.size(18.dp))
+                            }
+                        }
                     }
                 }
             }
 
-            // Secret / credential warning banner
+            // Explicit Pre-Flight PII Warning whenever redaction is toggled OFF on a live provider
+            AnimatedVisibility(visible = activeEngine != EngineType.OFFLINE && !settings.maskPiiBeforeSending) {
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = ext.warningSoft,
+                    border = BorderStroke(1.dp, ext.warning.copy(alpha = 0.55f))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.WarningAmber,
+                            contentDescription = "PII redaction disabled warning",
+                            tint = ext.warning,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = "PII & credential redaction is OFF. Raw prompts and attached memory excerpts will be sent to ${activeEngine.label}.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            }
+
+            // Local Secret / Credential Detection Banner
             AnimatedVisibility(visible = state.detectedSecrets.isNotEmpty()) {
                 Surface(
                     shape = MaterialTheme.shapes.medium,
@@ -181,7 +257,7 @@ fun StudioScreen(
                                 color = ext.danger
                             )
                             Text(
-                                text = "Found ${state.detectedSecrets.joinToString(", ")}. Redact before sharing.",
+                                text = "Found ${state.detectedSecrets.joinToString(", ")}. Redact locally before sharing.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
@@ -196,7 +272,7 @@ fun StudioScreen(
                 }
             }
 
-            // Draft Prompt Card
+            // Dead-Clean Simple Mode Draft Input Card
             Card(
                 shape = MaterialTheme.shapes.large,
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -204,16 +280,27 @@ fun StudioScreen(
             ) {
                 Column(modifier = Modifier.padding(14.dp)) {
                     SectionLabelRow(
-                        title = "Your Draft Prompt",
+                        title = "Prompt Draft",
                         trailing = {
-                            Text(
-                                text = "$draftWords words · ~$draftTokens tokens",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = "$draftWords words · ~$draftTokens tok",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                if (state.draft.isNotEmpty() || state.resultText.isNotEmpty()) {
+                                    TextButton(
+                                        onClick = onClear,
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                        modifier = Modifier.testTag("studio_clear_button")
+                                    ) {
+                                        Text(stringResource(R.string.action_clear))
+                                    }
+                                }
+                            }
                         }
                     )
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(6.dp))
                     OutlinedTextField(
                         value = state.draft,
                         onValueChange = onDraftChange,
@@ -232,7 +319,7 @@ fun StudioScreen(
 
                     Spacer(Modifier.height(10.dp))
 
-                    // Quick Action Strip
+                    // One-Tap Quick Actions Strip
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -242,6 +329,7 @@ fun StudioScreen(
                         PromptEngine.QUICK_ACTIONS.forEach { action ->
                             AssistChip(
                                 onClick = { onOptimize(action.id) },
+                                enabled = !state.isOptimizing,
                                 label = { Text(action.label) },
                                 modifier = Modifier.testTag("quick_action_${action.id}")
                             )
@@ -250,237 +338,137 @@ fun StudioScreen(
                 }
             }
 
-            // Framework Selector
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                val activeFw = frameworks.find { it.id == state.selectedFrameworkId }
-                SectionLabelRow(
-                    title = "Framework",
-                    trailing = {
-                        Text(
-                            text = activeFw?.tagline ?: "Auto picks the best framework locally",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                )
+            // Progressive Disclosure: Single Summary Pill Row -> Opens M3 ModalBottomSheet
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(MaterialTheme.shapes.medium)
+                    .clickable { showControlsSheet = true }
+                    .testTag("studio_controls_summary_pill"),
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    FilterChip(
-                        selected = state.selectedFrameworkId == "auto",
-                        onClick = { onSelectFramework("auto") },
-                        label = { Text("⚡ Auto") },
-                        modifier = Modifier.testTag("framework_chip_auto")
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Tune,
+                            contentDescription = "Open advanced prompt controls",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        val summaryParts = buildList {
+                            add(activeFrameworkLabel)
+                            if (state.selectedModeId != "auto") add(activeModeLabel)
+                            add(state.selectedIntensity.label)
+                            activeTargetLabel?.let { add(it) }
+                            if (state.attachedMemoryIds.isNotEmpty()) add("${state.attachedMemoryIds.size} memory")
+                        }
+                        Text(
+                            text = summaryParts.joinToString(" · "),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Text(
+                        text = "Tune",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
                     )
-                    frameworks.forEach { fw ->
-                        FilterChip(
-                            selected = state.selectedFrameworkId == fw.id,
-                            onClick = { onSelectFramework(fw.id) },
-                            label = { Text("${fw.emoji} ${fw.name}") },
-                            modifier = Modifier.testTag("framework_chip_${fw.id}")
+                }
+            }
+
+            // Primary Optimize CTA + Visible Cancel Button during live SSE streaming
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Button(
+                    onClick = { onOptimize(null) },
+                    enabled = !state.isOptimizing,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(52.dp)
+                        .testTag("optimize_button"),
+                    shape = MaterialTheme.shapes.medium
+                ) {
+                    if (state.isOptimizing) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(if (state.isStreaming) "Streaming…" else "Optimizing…")
+                    } else {
+                        Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = if (state.selectedFrameworkId == "auto") "Optimize Prompt"
+                            else "Optimize · $activeFrameworkLabel",
+                            style = MaterialTheme.typography.labelLarge
                         )
                     }
                 }
-            }
 
-            // Advanced Controls Panel
-            AnimatedVisibility(visible = settings.advancedMode) {
-                Card(
-                    shape = MaterialTheme.shapes.large,
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                if (state.isOptimizing) {
+                    OutlinedButton(
+                        onClick = onCancelStream,
+                        modifier = Modifier
+                            .height(52.dp)
+                            .testTag("cancel_stream_button"),
+                        shape = MaterialTheme.shapes.medium
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                Icons.Outlined.Tune,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text("Advanced Controls", style = MaterialTheme.typography.titleSmall)
-                        }
-
-                        // Intensity
-                        Text("Editing Intensity", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                            OptimizationIntensity.entries.forEachIndexed { idx, level ->
-                                SegmentedButton(
-                                    selected = state.selectedIntensity == level,
-                                    onClick = { onSelectIntensity(level) },
-                                    shape = SegmentedButtonDefaults.itemShape(idx, OptimizationIntensity.entries.size),
-                                    modifier = Modifier.testTag("intensity_${level.id}")
-                                ) {
-                                    Text(level.label)
-                                }
-                            }
-                        }
-
-                        // Task Mode
-                        Text("Task Mode", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            PromptEngine.MODES.forEach { mode ->
-                                FilterChip(
-                                    selected = state.selectedModeId == mode.id,
-                                    onClick = { onSelectMode(mode.id) },
-                                    label = { Text(mode.name) }
-                                )
-                            }
-                        }
-
-                        // Target AI Model
-                        Text("Target AI Model", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            FilterChip(
-                                selected = state.selectedTargetProfileId.isEmpty(),
-                                onClick = { onSelectTargetProfile("") },
-                                label = { Text("Any Model") }
-                            )
-                            PromptEngine.TARGET_PROFILES.forEach { target ->
-                                FilterChip(
-                                    selected = state.selectedTargetProfileId == target.id,
-                                    onClick = { onSelectTargetProfile(target.id) },
-                                    label = { Text(target.name) }
-                                )
-                            }
-                        }
-
-                        // Instruction Profile
-                        Text("Instruction Profile", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            FilterChip(
-                                selected = state.selectedProfileId.isEmpty(),
-                                onClick = { onSelectProfile("") },
-                                label = { Text("None") }
-                            )
-                            PromptEngine.DEFAULT_PROFILES.forEach { profile ->
-                                FilterChip(
-                                    selected = state.selectedProfileId == profile.id,
-                                    onClick = { onSelectProfile(profile.id) },
-                                    label = { Text(profile.name) }
-                                )
-                            }
-                        }
-
-                        // Multi-Step Workflows
-                        Text("Multi-Step Workflows", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            PromptEngine.DEFAULT_WORKFLOWS.forEach { wf ->
-                                OutlinedButton(
-                                    onClick = { onRunWorkflow(wf.id) },
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                                    modifier = Modifier.testTag("workflow_${wf.id}")
-                                ) {
-                                    Icon(Icons.Outlined.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("${wf.name} (${wf.steps.size})")
-                                }
-                            }
-                        }
-
-                        // Project Memory Excerpt Picker
-                        if (attachableMemories.isNotEmpty()) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Outlined.Memory, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = "Attach Project Memory (${state.attachedMemoryIds.size}/3)",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                attachableMemories.take(8).forEach { mem ->
-                                    FilterChip(
-                                        selected = mem.id in state.attachedMemoryIds,
-                                        onClick = { onToggleMemory(mem.id) },
-                                        label = { Text(mem.title.take(28)) }
-                                    )
-                                }
-                            }
-                        }
+                        Icon(Icons.Outlined.Cancel, contentDescription = "Cancel generation", modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Cancel")
                     }
                 }
             }
 
-            // Primary Optimize CTA
-            Button(
-                onClick = { onOptimize(null) },
-                enabled = !state.isOptimizing,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp)
-                    .testTag("optimize_button"),
-                shape = MaterialTheme.shapes.medium
-            ) {
-                if (state.isOptimizing) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(20.dp),
-                        strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.onPrimary
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Text("Optimizing…")
-                } else {
-                    Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(20.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = if (state.selectedFrameworkId == "auto") "Optimize Prompt (Auto)"
-                        else "Optimize with ${frameworks.find { it.id == state.selectedFrameworkId }?.name ?: "Framework"}",
-                        style = MaterialTheme.typography.labelLarge
-                    )
-                }
-            }
-
+            // Resilient Error Banner with One-Tap Instant Offline Fallback
             state.errorMessage?.let { err ->
                 Surface(
                     shape = MaterialTheme.shapes.medium,
-                    color = ext.dangerSoft
+                    color = ext.dangerSoft,
+                    border = BorderStroke(1.dp, ext.danger.copy(alpha = 0.4f))
                 ) {
-                    Text(
-                        text = err,
-                        color = ext.danger,
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(12.dp)
-                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(text = err, color = ext.danger, style = MaterialTheme.typography.bodySmall)
+                        if (state.canFallbackOffline) {
+                            OutlinedButton(
+                                onClick = onOfflineFallback,
+                                modifier = Modifier.testTag("studio_offline_fallback_button")
+                            ) {
+                                Icon(Icons.Outlined.OfflineBolt, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Use Instant Offline Template")
+                            }
+                        }
+                    }
                 }
             }
 
             state.statusNotice?.let { notice ->
-                Surface(
-                    shape = MaterialTheme.shapes.medium,
-                    color = ext.accentSoft
-                ) {
+                Surface(shape = MaterialTheme.shapes.medium, color = ext.accentSoft) {
                     Text(
                         text = notice,
                         color = ext.accentFg,
@@ -490,8 +478,12 @@ fun StudioScreen(
                 }
             }
 
-            // Optimized Result Card
+            // Optimized Result Card with Mobile-First Inline Diff & Accept / Revert
             if (state.resultText.isNotEmpty()) {
+                val isSensitiveCopy = state.detectedSecrets.isNotEmpty() ||
+                    state.lastMaskedPii ||
+                    state.attachedMemoryIds.isNotEmpty()
+
                 Card(
                     shape = MaterialTheme.shapes.large,
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -508,7 +500,7 @@ fun StudioScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Optimized Prompt",
+                                    text = if (state.isStreaming) "Live Stream" else "Optimized Prompt",
                                     style = MaterialTheme.typography.titleMedium
                                 )
                                 Text(
@@ -522,8 +514,26 @@ fun StudioScreen(
                             }
                         }
 
+                        // Mobile-First Segmented Toggle: Final Only vs Inline Word-Level Compare Diff
+                        if (!state.isStreaming && state.diffSegments.isNotEmpty()) {
+                            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                                SegmentedButton(
+                                    selected = !state.showDiff,
+                                    onClick = { onSetShowDiff(false) },
+                                    shape = SegmentedButtonDefaults.itemShape(0, 2),
+                                    modifier = Modifier.testTag("result_final_only_tab")
+                                ) { Text("Final Only") }
+                                SegmentedButton(
+                                    selected = state.showDiff,
+                                    onClick = { onSetShowDiff(true) },
+                                    shape = SegmentedButtonDefaults.itemShape(1, 2),
+                                    modifier = Modifier.testTag("result_compare_diff_tab")
+                                ) { Text("Compare Diff") }
+                            }
+                        }
+
                         // Versions strip
-                        if (state.versions.size > 1) {
+                        if (state.versions.size > 1 && !state.isStreaming) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -540,18 +550,19 @@ fun StudioScreen(
                             }
                         }
 
-                        // Result Text or Diff View
+                        // Final text or inline annotated WordDiffBlock
                         Surface(
                             shape = MaterialTheme.shapes.medium,
                             color = ext.sunken,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                         ) {
-                            if (state.showDiff) {
+                            if (state.showDiff && state.diffSegments.isNotEmpty()) {
                                 WordDiffBlock(
                                     segments = state.diffSegments,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(12.dp)
+                                        .testTag("inline_word_diff_block")
                                 )
                             } else {
                                 Text(
@@ -567,7 +578,7 @@ fun StudioScreen(
                         }
 
                         // Explanation Chips
-                        if (state.chips.isNotEmpty()) {
+                        if (state.chips.isNotEmpty() && !state.isStreaming) {
                             FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -588,7 +599,7 @@ fun StudioScreen(
                             }
                         }
 
-                        // Evaluation & Intent Preservation summary
+                        // Evaluation summary
                         state.evaluation?.let { ev ->
                             val deltaStr = ev.deltaPercent?.let { pct ->
                                 if (pct >= 0) "+$pct%" else "$pct%"
@@ -600,19 +611,57 @@ fun StudioScreen(
                             )
                         }
 
+                        // One-Tap Accept & Revert Bar
+                        if (!state.isStreaming) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = onAcceptResult,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("accept_rewrite_button")
+                                ) {
+                                    Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Accept")
+                                }
+                                OutlinedButton(
+                                    onClick = onRevertResult,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("revert_rewrite_button")
+                                ) {
+                                    Icon(Icons.Outlined.Undo, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Revert")
+                                }
+                            }
+                        }
+
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-                        // Action Bar (Copy, Share, Compare, Save)
+                        // Copy / Share / Save Bar
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Button(
                                     onClick = {
-                                        copyToClipboard(context, "Optimized Prompt", state.resultText)
-                                        onToast("Copied optimized prompt")
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        copyToClipboard(
+                                            context = context,
+                                            label = "Optimized Prompt",
+                                            text = state.resultText,
+                                            isSensitive = isSensitiveCopy
+                                        )
+                                        onToast(
+                                            if (isSensitiveCopy) "Copied privately (clipboard preview hidden)"
+                                            else "Copied optimized prompt"
+                                        )
                                     },
                                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                                     modifier = Modifier.testTag("copy_result_button")
@@ -633,35 +682,21 @@ fun StudioScreen(
                                 }
                             }
 
-                            Row {
-                                IconButton(
-                                    onClick = onToggleDiff,
-                                    modifier = Modifier.testTag("toggle_compare_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.CompareArrows,
-                                        contentDescription = stringResource(R.string.action_compare),
-                                        tint = if (state.showDiff) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(22.dp)
-                                    )
-                                }
-                                IconButton(
-                                    onClick = { showSaveDialog = true },
-                                    modifier = Modifier.testTag("save_to_library_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.BookmarkBorder,
-                                        contentDescription = stringResource(R.string.cd_save_library),
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(22.dp)
-                                    )
-                                }
+                            IconButton(
+                                onClick = { showSaveDialog = true },
+                                modifier = Modifier.testTag("save_to_library_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.BookmarkBorder,
+                                    contentDescription = stringResource(R.string.cd_save_library),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(22.dp)
+                                )
                             }
                         }
                     }
                 }
             } else {
-                // Clean zero-state hint card
                 Surface(
                     shape = MaterialTheme.shapes.large,
                     color = MaterialTheme.colorScheme.surface,
@@ -690,6 +725,176 @@ fun StudioScreen(
             }
 
             Spacer(Modifier.height(12.dp))
+        }
+    }
+
+    // Progressive Disclosure ModalBottomSheet for all Advanced Controls
+    if (showControlsSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showControlsSheet = false },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surface
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Optimization Controls", style = MaterialTheme.typography.titleLarge)
+                    TextButton(onClick = { showControlsSheet = false }) { Text("Done") }
+                }
+
+                // 1. Frameworks
+                Text("Framework", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
+                        selected = state.selectedFrameworkId == "auto",
+                        onClick = { onSelectFramework("auto") },
+                        label = { Text("⚡ Auto") },
+                        modifier = Modifier.testTag("framework_chip_auto")
+                    )
+                    frameworks.forEach { fw ->
+                        FilterChip(
+                            selected = state.selectedFrameworkId == fw.id,
+                            onClick = { onSelectFramework(fw.id) },
+                            label = { Text("${fw.emoji} ${fw.name}") },
+                            modifier = Modifier.testTag("framework_chip_${fw.id}")
+                        )
+                    }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                // 2. Intensity
+                Text("Editing Intensity", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    OptimizationIntensity.entries.forEachIndexed { idx, level ->
+                        SegmentedButton(
+                            selected = state.selectedIntensity == level,
+                            onClick = { onSelectIntensity(level) },
+                            shape = SegmentedButtonDefaults.itemShape(idx, OptimizationIntensity.entries.size),
+                            modifier = Modifier.testTag("intensity_${level.id}")
+                        ) { Text(level.label) }
+                    }
+                }
+
+                // 3. Task Mode
+                Text("Task Mode", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    PromptEngine.MODES.forEach { mode ->
+                        FilterChip(
+                            selected = state.selectedModeId == mode.id,
+                            onClick = { onSelectMode(mode.id) },
+                            label = { Text(mode.name) }
+                        )
+                    }
+                }
+
+                // 4. Target AI Model
+                Text("Target AI Model", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FilterChip(
+                        selected = state.selectedTargetProfileId.isEmpty(),
+                        onClick = { onSelectTargetProfile("") },
+                        label = { Text("Any Model") }
+                    )
+                    PromptEngine.TARGET_PROFILES.forEach { target ->
+                        FilterChip(
+                            selected = state.selectedTargetProfileId == target.id,
+                            onClick = { onSelectTargetProfile(target.id) },
+                            label = { Text(target.name) }
+                        )
+                    }
+                }
+
+                // 5. Instruction Profile
+                Text("Instruction Profile", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FilterChip(
+                        selected = state.selectedProfileId.isEmpty(),
+                        onClick = { onSelectProfile("") },
+                        label = { Text("None") }
+                    )
+                    PromptEngine.DEFAULT_PROFILES.forEach { profile ->
+                        FilterChip(
+                            selected = state.selectedProfileId == profile.id,
+                            onClick = { onSelectProfile(profile.id) },
+                            label = { Text(profile.name) }
+                        )
+                    }
+                }
+
+                // 6. Multi-Step Workflows
+                Text("Multi-Step Workflows", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    PromptEngine.DEFAULT_WORKFLOWS.forEach { wf ->
+                        OutlinedButton(
+                            onClick = {
+                                showControlsSheet = false
+                                onRunWorkflow(wf.id)
+                            },
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier.testTag("workflow_${wf.id}")
+                        ) {
+                            Icon(Icons.Outlined.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("${wf.name} (${wf.steps.size})")
+                        }
+                    }
+                }
+
+                // 7. Project Memory Attachments
+                if (attachableMemories.isNotEmpty()) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Outlined.Memory, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "Attach Project Memory (${state.attachedMemoryIds.size}/3)",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        attachableMemories.take(12).forEach { mem ->
+                            FilterChip(
+                                selected = mem.id in state.attachedMemoryIds,
+                                onClick = { onToggleMemory(mem.id) },
+                                label = { Text(mem.title.take(28)) }
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(16.dp))
+            }
         }
     }
 

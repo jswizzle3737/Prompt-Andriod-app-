@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -22,13 +23,17 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.AutoFixHigh
+import androidx.compose.material.icons.outlined.Cancel
 import androidx.compose.material.icons.outlined.Clear
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.OfflineBolt
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -36,6 +41,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -50,13 +56,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.domain.EmailTask
+import com.example.model.AppSettings
 import com.example.model.EmailStylePreset
+import com.example.model.EngineType
+import com.example.model.SmartShareBanner
 import com.example.ui.components.SectionLabelRow
 import com.example.ui.components.copyToClipboard
 import com.example.ui.components.sharePlainText
@@ -67,7 +78,9 @@ import com.example.viewmodel.EmailStudioUiState
 @Composable
 fun EmailScreen(
     state: EmailStudioUiState,
+    settings: AppSettings,
     styles: List<EmailStylePreset>,
+    smartShareBanner: SmartShareBanner?,
     onSelectStyle: (String) -> Unit,
     onIncomingChange: (String) -> Unit,
     onNotesChange: (String) -> Unit,
@@ -75,11 +88,17 @@ fun EmailScreen(
     onSaveStyleInstructions: (styleId: String, instructions: String) -> Unit,
     onApplyLearnedTrait: (String) -> Unit,
     onRunTask: (EmailTask) -> Unit,
+    onCancelStream: () -> Unit,
+    onOfflineFallback: () -> Unit,
     onClear: () -> Unit,
+    onSwitchShareToStudio: () -> Unit,
+    onDismissShareBanner: () -> Unit,
     onToast: (String) -> Unit
 ) {
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     val ext = LocalExtendedColors.current
+    val activeEngine = EngineType.fromId(settings.engineId)
     val activeStyle = styles.find { it.id == state.activeStyleId } ?: styles.firstOrNull()
     var showStyleEditor by remember { mutableStateOf(false) }
     var styleDraft by remember(activeStyle?.id) { mutableStateOf(activeStyle?.instructions.orEmpty()) }
@@ -89,7 +108,9 @@ fun EmailScreen(
     }
 
     Box(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .imePadding(),
         contentAlignment = Alignment.TopCenter
     ) {
         Column(
@@ -98,8 +119,64 @@ fun EmailScreen(
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            // Smart Share Routing Banner (One-tap switch back to Optimizer Studio)
+            AnimatedVisibility(visible = smartShareBanner != null) {
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = ext.accentSoft,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Outlined.AutoAwesome, contentDescription = null, tint = ext.accentFg, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "Shared email detected. Prefer to optimize it as a prompt?",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = ext.accentFg,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            onClick = onSwitchShareToStudio,
+                            modifier = Modifier.testTag("smart_share_to_studio_button")
+                        ) { Text("Studio") }
+                        IconButton(onClick = onDismissShareBanner) {
+                            Icon(Icons.Outlined.Clear, contentDescription = "Dismiss share notice", modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            }
+
+            // Explicit Pre-Flight PII Warning whenever redaction is OFF on a live provider
+            AnimatedVisibility(visible = activeEngine != EngineType.OFFLINE && !settings.maskPiiBeforeSending) {
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = ext.warningSoft,
+                    border = BorderStroke(1.dp, ext.warning.copy(alpha = 0.55f))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Outlined.WarningAmber, contentDescription = "PII redaction disabled warning", tint = ext.warning, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = "PII redaction is OFF. Raw email addresses and thread text will be sent to ${activeEngine.label}.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            }
+
             // Style Profile Header
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -224,14 +301,24 @@ fun EmailScreen(
                                 Icon(Icons.Outlined.Email, contentDescription = null, modifier = Modifier.size(16.dp))
                             }
                             Spacer(Modifier.width(6.dp))
-                            Text("Draft Reply")
+                            Text(if (state.isStreaming) "Streaming…" else "Draft Reply")
                         }
-                        OutlinedButton(
-                            onClick = { onRunTask(EmailTask.COMPOSE) },
-                            enabled = !state.isGenerating,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text("Compose New")
+                        if (state.isGenerating) {
+                            OutlinedButton(
+                                onClick = onCancelStream,
+                                modifier = Modifier.testTag("email_cancel_stream_button")
+                            ) {
+                                Icon(Icons.Outlined.Cancel, contentDescription = "Cancel email generation", modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Cancel")
+                            }
+                        } else {
+                            OutlinedButton(
+                                onClick = { onRunTask(EmailTask.COMPOSE) },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Compose New")
+                            }
                         }
                     }
 
@@ -262,8 +349,29 @@ fun EmailScreen(
             }
 
             state.errorMessage?.let { err ->
-                Surface(shape = MaterialTheme.shapes.medium, color = ext.dangerSoft) {
-                    Text(err, color = ext.danger, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(12.dp))
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = ext.dangerSoft,
+                    border = BorderStroke(1.dp, ext.danger.copy(alpha = 0.4f))
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(err, color = ext.danger, style = MaterialTheme.typography.bodySmall)
+                        if (state.canFallbackOffline) {
+                            OutlinedButton(
+                                onClick = onOfflineFallback,
+                                modifier = Modifier.testTag("email_offline_fallback_button")
+                            ) {
+                                Icon(Icons.Outlined.OfflineBolt, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Use Instant Offline Draft")
+                            }
+                        }
+                    }
                 }
             }
 
@@ -295,12 +403,8 @@ fun EmailScreen(
                             .testTag("email_draft_output")
                     )
 
-                    // Style learning suggestions when user edits the generated draft
                     AnimatedVisibility(visible = state.learnedTraits.isNotEmpty()) {
-                        Surface(
-                            shape = MaterialTheme.shapes.medium,
-                            color = ext.accentSoft
-                        ) {
+                        Surface(shape = MaterialTheme.shapes.medium, color = ext.accentSoft) {
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -328,7 +432,6 @@ fun EmailScreen(
                         }
                     }
 
-                    // Local Advisory Quality Checks
                     AnimatedVisibility(visible = state.advisoryHints.isNotEmpty()) {
                         Surface(
                             shape = MaterialTheme.shapes.medium,
@@ -363,8 +466,17 @@ fun EmailScreen(
                     ) {
                         Button(
                             onClick = {
-                                copyToClipboard(context, "Email Draft", state.draftOutput)
-                                onToast("Copied email draft")
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                copyToClipboard(
+                                    context = context,
+                                    label = "Email Draft",
+                                    text = state.draftOutput,
+                                    isSensitive = state.lastMaskedPii
+                                )
+                                onToast(
+                                    if (state.lastMaskedPii) "Copied privately (clipboard preview hidden)"
+                                    else "Copied email draft"
+                                )
                             },
                             enabled = state.draftOutput.isNotBlank(),
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)

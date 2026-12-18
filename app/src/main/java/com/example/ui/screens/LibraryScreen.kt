@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -49,19 +50,21 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.domain.PromptEngine
+import com.example.domain.SecretsGuard
 import com.example.model.LibraryEntry
 import com.example.ui.components.copyToClipboard
 import com.example.ui.theme.LocalExtendedColors
@@ -69,7 +72,15 @@ import com.example.ui.theme.LocalExtendedColors
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LibraryScreen(
-    entries: List<LibraryEntry>,
+    allEntries: List<LibraryEntry>,
+    filteredEntries: List<LibraryEntry>,
+    searchQuery: String,
+    activeLabel: String,
+    templateVarDrafts: Map<String, Map<String, String>>,
+    onSearchChange: (String) -> Unit,
+    onLabelFilterChange: (String) -> Unit,
+    onUpdateTemplateVar: (entryId: String, varName: String, value: String) -> Unit,
+    onClearTemplateVars: (entryId: String) -> Unit,
     onAddPrompt: (title: String, text: String, labels: String) -> Unit,
     onUpdatePrompt: (id: String, title: String, text: String, labels: String) -> Unit,
     onToggleFavorite: (id: String) -> Unit,
@@ -78,15 +89,15 @@ fun LibraryScreen(
     onToast: (String) -> Unit
 ) {
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     val ext = LocalExtendedColors.current
-    var query by remember { mutableStateOf("") }
-    var activeLabel by remember { mutableStateOf("") }
+
     var editingEntry by remember { mutableStateOf<LibraryEntry?>(null) }
     var showCreateDialog by remember { mutableStateOf(false) }
     var fillingTemplateEntry by remember { mutableStateOf<LibraryEntry?>(null) }
 
-    val allLabels = remember(entries) {
-        entries.flatMap { it.labels }
+    val allLabels = remember(allEntries) {
+        allEntries.flatMap { it.labels }
             .groupingBy { it }
             .eachCount()
             .entries
@@ -94,21 +105,10 @@ fun LibraryScreen(
             .map { it.key }
     }
 
-    val filtered = remember(entries, query, activeLabel) {
-        val q = query.trim().lowercase()
-        val l = activeLabel.trim().lowercase()
-        entries.filter { e ->
-            val matchLabel = l.isEmpty() || e.labels.any { it.lowercase() == l }
-            val matchQuery = q.isEmpty() ||
-                e.title.lowercase().contains(q) ||
-                e.text.lowercase().contains(q) ||
-                e.labels.any { it.lowercase().contains(q) }
-            matchLabel && matchQuery
-        }
-    }
-
     Box(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .imePadding(),
         contentAlignment = Alignment.TopCenter
     ) {
         Column(
@@ -119,10 +119,10 @@ fun LibraryScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
+                value = searchQuery,
+                onValueChange = onSearchChange,
                 leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-                placeholder = { Text("Search saved prompts, labels, {{variables}}…") },
+                placeholder = { Text("Instant FTS search prompts, tags, {{vars}}…") },
                 singleLine = true,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -138,20 +138,20 @@ fun LibraryScreen(
                 ) {
                     FilterChip(
                         selected = activeLabel.isEmpty(),
-                        onClick = { activeLabel = "" },
-                        label = { Text("All (${entries.size})") }
+                        onClick = { onLabelFilterChange("") },
+                        label = { Text("All (${allEntries.size})") }
                     )
                     allLabels.forEach { label ->
                         FilterChip(
                             selected = activeLabel.equals(label, ignoreCase = true),
-                            onClick = { activeLabel = if (activeLabel.equals(label, ignoreCase = true)) "" else label },
+                            onClick = { onLabelFilterChange(if (activeLabel.equals(label, ignoreCase = true)) "" else label) },
                             label = { Text(label) }
                         )
                     }
                 }
             }
 
-            if (filtered.isEmpty()) {
+            if (filteredEntries.isEmpty()) {
                 Surface(
                     shape = MaterialTheme.shapes.large,
                     color = MaterialTheme.colorScheme.surface,
@@ -170,11 +170,11 @@ fun LibraryScreen(
                             modifier = Modifier.size(32.dp)
                         )
                         Text(
-                            text = if (entries.isEmpty()) stringResource(R.string.library_empty_title) else "No matching prompts",
+                            text = if (allEntries.isEmpty()) stringResource(R.string.library_empty_title) else "No matching prompts",
                             style = MaterialTheme.typography.titleMedium
                         )
                         Text(
-                            text = if (entries.isEmpty()) stringResource(R.string.library_empty_body)
+                            text = if (allEntries.isEmpty()) stringResource(R.string.library_empty_body)
                             else "Try clearing your search or label filter.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -187,9 +187,10 @@ fun LibraryScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     contentPadding = PaddingValues(bottom = 84.dp)
                 ) {
-                    items(filtered, key = { it.id }) { entry ->
+                    items(filteredEntries, key = { it.id }) { entry ->
                         val vars = remember(entry.text) { PromptEngine.extractVariables(entry.text) }
                         val isFav = entry.labels.any { it.equals("Favorite", ignoreCase = true) }
+                        val savedPartialCount = templateVarDrafts[entry.id]?.size ?: 0
 
                         Card(
                             shape = MaterialTheme.shapes.large,
@@ -241,7 +242,8 @@ fun LibraryScreen(
                                                 color = ext.accentSoft
                                             ) {
                                                 Text(
-                                                    text = "${vars.size} template var${if (vars.size == 1) "" else "s"}",
+                                                    text = if (savedPartialCount > 0) "$savedPartialCount/${vars.size} vars filled"
+                                                    else "${vars.size} template var${if (vars.size == 1) "" else "s"}",
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = ext.accentFg,
                                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
@@ -288,7 +290,9 @@ fun LibraryScreen(
                                             Text("Use")
                                         }
                                         TextButton(onClick = {
-                                            copyToClipboard(context, entry.title, entry.text)
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            val sensitive = SecretsGuard.hasCredentials(entry.text)
+                                            copyToClipboard(context, entry.title, entry.text, isSensitive = sensitive)
                                             onToast("Copied prompt")
                                         }) {
                                             Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -353,10 +357,16 @@ fun LibraryScreen(
     }
 
     fillingTemplateEntry?.let { entry ->
+        val savedValues = templateVarDrafts[entry.id] ?: emptyMap()
         TemplateFillDialog(
             entry = entry,
+            values = savedValues,
+            onValueChange = { varName, value -> onUpdateTemplateVar(entry.id, varName, value) },
+            onResetValues = { onClearTemplateVars(entry.id) },
             onCopyFilled = { filled ->
-                copyToClipboard(context, entry.title, filled)
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                val sensitive = SecretsGuard.hasCredentials(filled)
+                copyToClipboard(context, entry.title, filled, isSensitive = sensitive)
                 onToast("Copied filled template")
                 fillingTemplateEntry = null
             },
@@ -428,12 +438,14 @@ private fun PromptEditorDialog(
 @Composable
 private fun TemplateFillDialog(
     entry: LibraryEntry,
+    values: Map<String, String>,
+    onValueChange: (varName: String, value: String) -> Unit,
+    onResetValues: () -> Unit,
     onCopyFilled: (String) -> Unit,
     onLoadFilled: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
     val variables = remember(entry.text) { PromptEngine.extractVariables(entry.text) }
-    val values = remember(entry.id) { mutableStateMapOf<String, String>() }
     val preview = PromptEngine.fillTemplate(entry.text, values)
 
     AlertDialog(
@@ -444,16 +456,30 @@ private fun TemplateFillDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                Text(
+                    text = "Inputs auto-save locally so you never lose half-filled variables.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 variables.forEach { name ->
                     OutlinedTextField(
                         value = values[name].orEmpty(),
-                        onValueChange = { values[name] = it },
+                        onValueChange = { onValueChange(name, it) },
                         label = { Text("{{$name}}") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
-                Text("Preview", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Preview", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (values.isNotEmpty()) {
+                        TextButton(onClick = onResetValues) { Text("Clear fields") }
+                    }
+                }
                 Surface(
                     shape = MaterialTheme.shapes.small,
                     color = MaterialTheme.colorScheme.surfaceVariant
@@ -473,7 +499,7 @@ private fun TemplateFillDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss) { Text("Close") }
         }
     )
 }

@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">PromptOptimizer</string>
+    <string name="process_text_label">Optimize / Reply</string>
+    <string name="qs_tile_label">Prompt Library</string>
     <string name="nav_studio">Studio</string>
     <string name="nav_library">Library</string>
     <string name="nav_memory">Memory</string>
@@ -19,8 +21,8 @@
     <string name="action_add">Add</string>
     <string name="action_use">Load in Studio</string>
     <string name="action_redact">Redact secrets</string>
-    <string name="studio_draft_placeholder">Write or paste a rough prompt, or share text from any app…</string>
-    <string name="studio_empty_output">Choose a framework or quick action to transform your draft into a structured, high-performance prompt.</string>
+    <string name="studio_draft_placeholder">Write or paste a rough prompt, or highlight text in any app and tap Optimize / Reply…</string>
+    <string name="studio_empty_output">Tap Optimize or a Quick Action to transform your draft into a structured, high-performance prompt.</string>
     <string name="library_empty_title">No saved prompts yet</string>
     <string name="library_empty_body">Save your best rewrites from Studio or create reusable templates with {{variables}}.</string>
     <string name="memory_empty_title">Private Project Memory</string>

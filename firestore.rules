@@ -1,0 +1,217 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default-deny everything unless explicitly matched below
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Shared Security Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    // --- Validation Blueprints ---
+    function isValidLibraryPrompt(data) {
+      return data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.text is string && data.text.size() >= 1 && data.text.size() <= 20000 &&
+             data.original is string && data.original.size() <= 20000 &&
+             data.labels is list && data.labels.size() <= 10 &&
+             (data.labels.size() == 0 || data.labels[0] is string) &&
+             data.framework is string && data.framework.size() <= 80 &&
+             data.engine is string && data.engine.size() <= 80 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidMemoryProject(data) {
+      return data.name is string && data.name.size() >= 1 && data.name.size() <= 70 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidMemoryNote(data) {
+      return isValidId(data.projectId) &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+             data.text is string && data.text.size() >= 1 && data.text.size() <= 20000 &&
+             data.type is string && data.type.size() >= 1 && data.type.size() <= 40 &&
+             data.source is string && data.source.size() <= 200 &&
+             data.privateOnly is bool &&
+             data.archived is bool &&
+             data.expiresAt is int && data.expiresAt >= 0 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCustomFramework(data) {
+      return data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             data.emoji is string && data.emoji.size() <= 12 &&
+             data.tagline is string && data.tagline.size() <= 200 &&
+             data.systemPrompt is string && data.systemPrompt.size() <= 6000 &&
+             data.template is string && data.template.size() >= 1 && data.template.size() <= 10000 &&
+             data.builtIn is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidEmailStyle(data) {
+      return data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             data.instructions is string && data.instructions.size() <= 3000 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidPromptHistory(data) {
+      return data.original is string && data.original.size() <= 20000 &&
+             data.optimized is string && data.optimized.size() >= 1 && data.optimized.size() <= 20000 &&
+             data.frameworkId is string && data.frameworkId.size() <= 80 &&
+             data.frameworkName is string && data.frameworkName.size() <= 80 &&
+             data.engineId is string && data.engineId.size() <= 80 &&
+             (!('score' in data) || (data.score is int && data.score >= 0 && data.score <= 100)) &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    // --- User-Scoped Synced Collections ---
+    match /users/{userId} {
+
+      // 1. Prompt Library
+      match /library/{entryId} {
+        allow get: if isOwner(userId) && isValidId(entryId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(entryId) &&
+                         incoming().keys().hasAll(['title', 'text', 'original', 'labels', 'framework', 'engine', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['title', 'text', 'original', 'labels', 'framework', 'engine', 'createdAt', 'updatedAt']) &&
+                         isValidLibraryPrompt(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(entryId) &&
+                         isValidLibraryPrompt(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'text', 'original', 'labels', 'framework', 'engine', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(entryId);
+      }
+
+      // 2. Private Project Memory Folders
+      match /memoryProjects/{projectId} {
+        allow get: if isOwner(userId) && isValidId(projectId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(projectId) &&
+                         incoming().keys().hasAll(['name', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['name', 'createdAt', 'updatedAt']) &&
+                         isValidMemoryProject(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(projectId) &&
+                         isValidMemoryProject(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(projectId);
+      }
+
+      // 3. Private Project Memory Entries
+      match /memoryEntries/{entryId} {
+        allow get: if isOwner(userId) && isValidId(entryId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(entryId) &&
+                         incoming().keys().hasAll(['projectId', 'title', 'text', 'type', 'source', 'privateOnly', 'archived', 'expiresAt', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['projectId', 'title', 'text', 'type', 'source', 'privateOnly', 'archived', 'expiresAt', 'createdAt', 'updatedAt']) &&
+                         isValidMemoryNote(incoming()) &&
+                         exists(/databases/$(database)/documents/users/$(userId)/memoryProjects/$(incoming().projectId));
+
+        allow update: if isOwner(userId) &&
+                         isValidId(entryId) &&
+                         isValidMemoryNote(incoming()) &&
+                         incoming().projectId == existing().projectId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'text', 'type', 'source', 'privateOnly', 'archived', 'expiresAt', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(entryId);
+      }
+
+      // 4. Custom Frameworks
+      match /frameworks/{frameworkId} {
+        allow get: if isOwner(userId) && isValidId(frameworkId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(frameworkId) &&
+                         incoming().keys().hasAll(['name', 'emoji', 'tagline', 'systemPrompt', 'template', 'builtIn', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['name', 'emoji', 'tagline', 'systemPrompt', 'template', 'builtIn', 'createdAt', 'updatedAt']) &&
+                         isValidCustomFramework(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(frameworkId) &&
+                         isValidCustomFramework(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'emoji', 'tagline', 'systemPrompt', 'template', 'builtIn', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(frameworkId);
+      }
+
+      // 5. Email Writing Styles
+      match /emailStyles/{styleId} {
+        allow get: if isOwner(userId) && isValidId(styleId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(styleId) &&
+                         incoming().keys().hasAll(['name', 'instructions', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['name', 'instructions', 'createdAt', 'updatedAt']) &&
+                         isValidEmailStyle(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(styleId) &&
+                         isValidEmailStyle(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'instructions', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(styleId);
+      }
+
+      // 6. Redacted Prompt History (append-only or delete)
+      match /history/{historyId} {
+        allow get: if isOwner(userId) && isValidId(historyId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(historyId) &&
+                         incoming().keys().hasAll(['original', 'optimized', 'frameworkId', 'frameworkName', 'engineId', 'createdAt']) &&
+                         incoming().keys().hasOnly(['original', 'optimized', 'frameworkId', 'frameworkName', 'engineId', 'score', 'createdAt']) &&
+                         isValidPromptHistory(incoming());
+
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(historyId);
+      }
+    }
+  }
+}

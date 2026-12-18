@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -13,20 +16,28 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.CloudQueue
+import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Security
+import androidx.compose.material.icons.outlined.Upload
+import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -39,6 +50,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -48,50 +60,125 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import com.example.data.ImportSummary
 import com.example.model.AppSettings
+import com.example.model.BackupConflictStrategy
 import com.example.model.EngineType
 import com.example.model.PromptFramework
+import com.example.model.ProviderApiKeys
 import com.example.model.ProviderSettings
 import com.example.ui.components.ThemeSwatchDots
 import com.example.ui.theme.LocalExtendedColors
 import com.example.ui.theme.PROMPT_THEMES
+import com.example.viewmodel.CloudSyncState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.UUID
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
+    userEmail: String?,
+    cloudSyncState: CloudSyncState,
     settings: AppSettings,
+    apiKeys: ProviderApiKeys,
     frameworks: List<PromptFramework>,
     connectionTestStatus: String?,
+    onSignOut: () -> Unit,
     onSelectTheme: (String) -> Unit,
     onSelectEngine: (EngineType) -> Unit,
-    onSaveProvider: (ProviderSettings) -> Unit,
-    onTestConnection: (EngineType, ProviderSettings) -> Unit,
+    onSaveProviderAndKeys: (ProviderSettings, ProviderApiKeys) -> Unit,
+    onTestConnection: (EngineType, ProviderSettings, ProviderApiKeys) -> Unit,
     onToggleSaveHistory: (Boolean) -> Unit,
     onToggleMaskPii: (Boolean) -> Unit,
+    onToggleSecureMemoryScreen: (Boolean) -> Unit,
     onClearHistory: () -> Unit,
     onSaveFramework: (PromptFramework) -> Unit,
     onDeleteFramework: (String) -> Unit,
-    onResetFrameworks: () -> Unit
+    onResetFrameworks: () -> Unit,
+    onExportBackupJson: suspend (passphrase: String?) -> String,
+    onIsEncryptedBackup: (rawText: String) -> Boolean,
+    onImportBackupJson: suspend (rawText: String, strategy: BackupConflictStrategy, passphrase: String?) -> Result<ImportSummary>,
+    onToast: (String) -> Unit
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val ext = LocalExtendedColors.current
     val activeEngine = EngineType.fromId(settings.engineId)
+
     var providerDraft by remember { mutableStateOf(settings.provider) }
+    var keysDraft by remember { mutableStateOf(apiKeys) }
     var showAddFrameworkDialog by remember { mutableStateOf(false) }
 
-    LaunchedEffect(settings.provider) {
-        providerDraft = settings.provider
+    // SAF Backup Export/Import Dialog States
+    var showExportDialog by remember { mutableStateOf(false) }
+    var pendingExportPassphrase by remember { mutableStateOf("") }
+    var pendingImportRaw by remember { mutableStateOf<String?>(null) }
+    var pendingImportEncrypted by remember { mutableStateOf(false) }
+
+    LaunchedEffect(settings.provider) { providerDraft = settings.provider }
+    LaunchedEffect(apiKeys) { keysDraft = apiKeys }
+
+    // Zero-Permission SAF CreateDocument Launcher
+    val createBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            runCatching {
+                val payload = onExportBackupJson(pendingExportPassphrase.ifBlank { null })
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(payload.toByteArray(Charsets.UTF_8))
+                    } ?: error("Unable to open destination file.")
+                }
+            }.onSuccess {
+                val encNote = if (pendingExportPassphrase.isNotBlank()) " (passphrase-encrypted)" else ""
+                pendingExportPassphrase = ""
+                onToast("Exported backup bundle$encNote")
+            }.onFailure { err ->
+                onToast("Export failed: ${err.message ?: "Unknown error"}")
+            }
+        }
+    }
+
+    // Zero-Permission SAF OpenDocument Launcher
+    val openBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                        ?: error("Unable to read selected file.")
+                }
+            }.onSuccess { raw ->
+                pendingImportEncrypted = onIsEncryptedBackup(raw)
+                pendingImportRaw = raw
+            }.onFailure { err ->
+                onToast("Could not read backup: ${err.message ?: "Unknown error"}")
+            }
+        }
     }
 
     Box(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .imePadding(),
         contentAlignment = Alignment.TopCenter
     ) {
         Column(
@@ -102,7 +189,70 @@ fun SettingsScreen(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // 1. Appearance — all 15 PromptOptimizer designs
+            // 1. Firebase Cloud Sync & Google Account Card
+            Card(
+                shape = MaterialTheme.shapes.large,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Outlined.CloudSync, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Firebase Cloud Sync", style = MaterialTheme.typography.titleMedium)
+                        }
+                        val (badgeBg, badgeFg, badgeLabel) = when (cloudSyncState) {
+                            is CloudSyncState.Connected -> Triple(ext.successSoft, ext.success, "Synced")
+                            is CloudSyncState.Syncing -> Triple(ext.accentSoft, ext.accentFg, "Connecting…")
+                            is CloudSyncState.Error -> Triple(ext.warningSoft, ext.warning, "Offline Cache")
+                        }
+                        Surface(shape = RoundedCornerShape(999.dp), color = badgeBg) {
+                            Text(
+                                text = badgeLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = badgeFg,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = "Signed in as ${userEmail ?: "Google Account"}. Prompt Library, Project Memory, Custom Frameworks, Email Styles, and redacted History sync automatically via Firestore. Raw API keys never leave your device.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    if (cloudSyncState is CloudSyncState.Error) {
+                        Surface(shape = MaterialTheme.shapes.medium, color = ext.warningSoft) {
+                            Text(
+                                text = cloudSyncState.message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = ext.warning,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = onSignOut,
+                        modifier = Modifier.testTag("sign_out_button")
+                    ) {
+                        Icon(Icons.AutoMirrored.Outlined.Logout, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Sign Out")
+                    }
+                }
+            }
+
+            // 2. Appearance — all 15 PromptOptimizer designs
             Card(
                 shape = MaterialTheme.shapes.large,
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -156,7 +306,7 @@ fun SettingsScreen(
                 }
             }
 
-            // 2. Engine & AI Providers
+            // 3. Engine & Hardware-Backed AI Provider Keys
             Card(
                 shape = MaterialTheme.shapes.large,
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -169,13 +319,26 @@ fun SettingsScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Outlined.CloudQueue, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Engine & AI Providers", style = MaterialTheme.typography.titleMedium)
+                        Text("Engine & Live AI Providers", style = MaterialTheme.typography.titleMedium)
                     }
-                    Text(
-                        text = "Offline templates work immediately with zero API keys. Connect your own provider or local FreeLLMAPI gateway for live AI rewrites.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+
+                    Surface(shape = MaterialTheme.shapes.medium, color = ext.successSoft) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Outlined.Key, contentDescription = null, tint = ext.success, modifier = Modifier.size(16.dp))
+                            Text(
+                                text = "API keys are encrypted on-device with Android Keystore (AES-256-GCM) and never logged or synced to cloud.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = ext.success
+                            )
+                        }
+                    }
+
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -192,14 +355,11 @@ fun SettingsScreen(
 
                     when (activeEngine) {
                         EngineType.OFFLINE -> {
-                            Surface(shape = MaterialTheme.shapes.medium, color = ext.successSoft) {
-                                Text(
-                                    text = "Offline mode active: zero latency, 100% on-device heuristic templates & rules.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = ext.success,
-                                    modifier = Modifier.padding(10.dp)
-                                )
-                            }
+                            Text(
+                                text = "Offline templates work immediately with zero latency and zero network calls.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                         EngineType.FREELMAPI -> {
                             OutlinedTextField(
@@ -210,9 +370,9 @@ fun SettingsScreen(
                                 modifier = Modifier.fillMaxWidth()
                             )
                             OutlinedTextField(
-                                value = providerDraft.freeLlmApiKey,
-                                onValueChange = { providerDraft = providerDraft.copy(freeLlmApiKey = it) },
-                                label = { Text("FreeLLMAPI Unified Key") },
+                                value = keysDraft.freeLlmApiKey,
+                                onValueChange = { keysDraft = keysDraft.copy(freeLlmApiKey = it) },
+                                label = { Text("FreeLLMAPI Unified Key (Keystore Encrypted)") },
                                 visualTransformation = PasswordVisualTransformation(),
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth()
@@ -227,9 +387,9 @@ fun SettingsScreen(
                         }
                         EngineType.GEMINI -> {
                             OutlinedTextField(
-                                value = providerDraft.geminiApiKey,
-                                onValueChange = { providerDraft = providerDraft.copy(geminiApiKey = it) },
-                                label = { Text("Gemini API Key") },
+                                value = keysDraft.geminiApiKey,
+                                onValueChange = { keysDraft = keysDraft.copy(geminiApiKey = it) },
+                                label = { Text("Gemini API Key (Keystore Encrypted)") },
                                 visualTransformation = PasswordVisualTransformation(),
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth()
@@ -244,9 +404,9 @@ fun SettingsScreen(
                         }
                         EngineType.OPENAI -> {
                             OutlinedTextField(
-                                value = providerDraft.openAiApiKey,
-                                onValueChange = { providerDraft = providerDraft.copy(openAiApiKey = it) },
-                                label = { Text("OpenAI API Key") },
+                                value = keysDraft.openAiApiKey,
+                                onValueChange = { keysDraft = keysDraft.copy(openAiApiKey = it) },
+                                label = { Text("OpenAI API Key (Keystore Encrypted)") },
                                 visualTransformation = PasswordVisualTransformation(),
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth()
@@ -261,9 +421,9 @@ fun SettingsScreen(
                         }
                         EngineType.ANTHROPIC -> {
                             OutlinedTextField(
-                                value = providerDraft.anthropicApiKey,
-                                onValueChange = { providerDraft = providerDraft.copy(anthropicApiKey = it) },
-                                label = { Text("Anthropic API Key") },
+                                value = keysDraft.anthropicApiKey,
+                                onValueChange = { keysDraft = keysDraft.copy(anthropicApiKey = it) },
+                                label = { Text("Anthropic API Key (Keystore Encrypted)") },
                                 visualTransformation = PasswordVisualTransformation(),
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth()
@@ -278,9 +438,9 @@ fun SettingsScreen(
                         }
                         EngineType.OPENROUTER -> {
                             OutlinedTextField(
-                                value = providerDraft.openRouterApiKey,
-                                onValueChange = { providerDraft = providerDraft.copy(openRouterApiKey = it) },
-                                label = { Text("OpenRouter API Key") },
+                                value = keysDraft.openRouterApiKey,
+                                onValueChange = { keysDraft = keysDraft.copy(openRouterApiKey = it) },
+                                label = { Text("OpenRouter API Key (Keystore Encrypted)") },
                                 visualTransformation = PasswordVisualTransformation(),
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth()
@@ -298,13 +458,13 @@ fun SettingsScreen(
                     if (activeEngine != EngineType.OFFLINE) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
-                                onClick = { onSaveProvider(providerDraft) },
+                                onClick = { onSaveProviderAndKeys(providerDraft, keysDraft) },
                                 modifier = Modifier.testTag("save_provider_button")
-                            ) { Text("Save Keys") }
+                            ) { Text("Save to Keystore") }
                             OutlinedButton(
                                 onClick = {
-                                    onSaveProvider(providerDraft)
-                                    onTestConnection(activeEngine, providerDraft)
+                                    onSaveProviderAndKeys(providerDraft, keysDraft)
+                                    onTestConnection(activeEngine, providerDraft, keysDraft)
                                 }
                             ) { Text("Test Connection") }
                         }
@@ -319,7 +479,164 @@ fun SettingsScreen(
                 }
             }
 
-            // 3. Frameworks Manager
+            // 4. Lossless SAF Backup & Browser Extension Portability
+            Card(
+                shape = MaterialTheme.shapes.large,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("Backup & Extension Portability (SAF)", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = "Export or import a zero-permission versioned JSON bundle (Library, Project Memory, Email Styles, Frameworks, History). Compatible with desktop Chrome extension JSON exports; excludes raw API keys by default.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = { showExportDialog = true },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("saf_export_button")
+                        ) {
+                            Icon(Icons.Outlined.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Export JSON")
+                        }
+                        OutlinedButton(
+                            onClick = { openBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("saf_import_button")
+                        ) {
+                            Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Import JSON")
+                        }
+                    }
+                }
+            }
+
+            // 5. Privacy, OS Hygiene & History
+            Card(
+                shape = MaterialTheme.shapes.large,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Outlined.Security, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Security & Privacy Hygiene", style = MaterialTheme.typography.titleMedium)
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Pre-flight PII & credential redaction", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                text = "Enforced in the network interceptor before prompts or Project Memory leave your device.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Switch(
+                            checked = settings.maskPiiBeforeSending,
+                            onCheckedChange = onToggleMaskPii,
+                            modifier = Modifier.testTag("toggle_mask_pii")
+                        )
+                    }
+
+                    AnimatedVisibility(visible = !settings.maskPiiBeforeSending) {
+                        Surface(
+                            shape = MaterialTheme.shapes.medium,
+                            color = ext.warningSoft,
+                            border = BorderStroke(1.dp, ext.warning.copy(alpha = 0.5f))
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Outlined.WarningAmber, contentDescription = null, tint = ext.warning, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "Redaction disabled: emails, phone numbers, and keys in prompts will be sent raw to live AI providers.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Block screenshots on Private Memory", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                text = "Applies Android FLAG_SECURE while viewing Project Memory so screenshots and recents stay blank.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Switch(
+                            checked = settings.securePrivateMemoryScreen,
+                            onCheckedChange = onToggleSecureMemoryScreen,
+                            modifier = Modifier.testTag("toggle_flag_secure")
+                        )
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Save redacted prompt history", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                text = "Automatically redacts recognized secrets and PII before saving history.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Switch(checked = settings.saveHistory, onCheckedChange = onToggleSaveHistory)
+                    }
+
+                    OutlinedButton(
+                        onClick = onClearHistory,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                    ) {
+                        Icon(Icons.Outlined.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Clear All History")
+                    }
+                }
+            }
+
+            // 6. Frameworks Manager
             Card(
                 shape = MaterialTheme.shapes.large,
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -381,71 +698,131 @@ fun SettingsScreen(
                 }
             }
 
-            // 4. Privacy & History
-            Card(
-                shape = MaterialTheme.shapes.large,
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Outlined.Security, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Privacy & Local History", style = MaterialTheme.typography.titleMedium)
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Mask PII & redact credentials", style = MaterialTheme.typography.titleSmall)
-                            Text(
-                                text = "Replaces emails, phones, and SSNs with temporary tokens before AI provider calls, and redacts API keys.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Switch(checked = settings.maskPiiBeforeSending, onCheckedChange = onToggleMaskPii)
-                    }
-
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Save prompt history locally", style = MaterialTheme.typography.titleSmall)
-                            Text(
-                                text = "History entries automatically redact recognized secrets and personal details.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Switch(checked = settings.saveHistory, onCheckedChange = onToggleSaveHistory)
-                    }
-
-                    OutlinedButton(
-                        onClick = onClearHistory,
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
-                    ) {
-                        Icon(Icons.Outlined.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Clear All Local History")
-                    }
-                }
-            }
-
             Spacer(Modifier.height(16.dp))
         }
+    }
+
+    // Export Backup Dialog (Optional Passphrase Encryption)
+    if (showExportDialog) {
+        AlertDialog(
+            onDismissRequest = { showExportDialog = false },
+            title = { Text("Export Backup Bundle") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Includes Prompt Library, Project Memory, Email Styles, Custom Frameworks, and History. Raw API keys are excluded by default.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = pendingExportPassphrase,
+                        onValueChange = { pendingExportPassphrase = it },
+                        label = { Text("Optional encryption passphrase") },
+                        placeholder = { Text("Leave blank for plain extension-compatible JSON") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showExportDialog = false
+                        val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
+                        createBackupLauncher.launch("promptoptimizer-backup-$stamp.json")
+                    }
+                ) { Text("Choose File Location") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showExportDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    // Import Conflict Resolution + Optional Passphrase Unlock Dialog
+    pendingImportRaw?.let { raw ->
+        var selectedStrategy by remember { mutableStateOf(BackupConflictStrategy.SKIP) }
+        var passphrase by remember { mutableStateOf("") }
+        var importError by remember { mutableStateOf<String?>(null) }
+
+        AlertDialog(
+            onDismissRequest = { pendingImportRaw = null },
+            title = { Text("Import Backup Bundle") },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (pendingImportEncrypted) {
+                        Text(
+                            text = "This backup is passphrase-encrypted (AES-256-GCM).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        OutlinedTextField(
+                            value = passphrase,
+                            onValueChange = { passphrase = it; importError = null },
+                            label = { Text("Decryption passphrase") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+
+                    Text("If an imported item matches an existing entry:", style = MaterialTheme.typography.labelLarge)
+                    BackupConflictStrategy.entries.forEach { strategy ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(MaterialTheme.shapes.small)
+                                .clickable { selectedStrategy = strategy }
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = selectedStrategy == strategy,
+                                onClick = { selectedStrategy = strategy }
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Column {
+                                Text(strategy.label, style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    text = strategy.description,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+
+                    importError?.let { err ->
+                        Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        scope.launch {
+                            onImportBackupJson(raw, selectedStrategy, passphrase.ifBlank { null })
+                                .onSuccess { sum ->
+                                    pendingImportRaw = null
+                                    onToast(
+                                        "Imported ${sum.libraryImported} prompts, ${sum.memoryEntriesImported} memories, ${sum.frameworksImported} frameworks (${sum.skippedCount} skipped)"
+                                    )
+                                }
+                                .onFailure { err ->
+                                    importError = err.message ?: "Import failed. Check file format or passphrase."
+                                }
+                        }
+                    }
+                ) { Text("Import") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingImportRaw = null }) { Text("Cancel") }
+            }
+        )
     }
 
     if (showAddFrameworkDialog) {

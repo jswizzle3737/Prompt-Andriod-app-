@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -29,6 +30,7 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -60,6 +62,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.model.MemoryEntry
 import com.example.model.MemoryProject
+import com.example.ui.components.SecureWindowEffect
 import com.example.ui.theme.LocalExtendedColors
 
 private val MEMORY_TYPES = listOf(
@@ -70,8 +73,14 @@ private val MEMORY_TYPES = listOf(
 @Composable
 fun MemoryScreen(
     projects: List<MemoryProject>,
-    memories: List<MemoryEntry>,
+    allMemories: List<MemoryEntry>,
+    filteredMemories: List<MemoryEntry>,
+    selectedProjectId: String,
+    searchQuery: String,
     attachedMemoryIds: Set<String>,
+    secureScreenEnabled: Boolean,
+    onSelectProject: (String) -> Unit,
+    onSearchChange: (String) -> Unit,
     onCreateProject: (String, onError: (String) -> Unit) -> Unit,
     onDeleteProject: (String) -> Unit,
     onAddMemory: (projectId: String, title: String, text: String, type: String, isPrivate: Boolean, onError: (String) -> Unit) -> Unit,
@@ -79,28 +88,23 @@ fun MemoryScreen(
     onToggleAttach: (String) -> Unit,
     onDeleteMemory: (String) -> Unit
 ) {
+    // OS Privacy Hygiene: Apply FLAG_SECURE while Private Project Memory screen is visible
+    SecureWindowEffect(enabled = secureScreenEnabled)
+
     val ext = LocalExtendedColors.current
-    var selectedProjectId by remember { mutableStateOf(projects.firstOrNull()?.id.orEmpty()) }
-    var searchQuery by remember { mutableStateOf("") }
     var showNewProjectDialog by remember { mutableStateOf(false) }
     var showNewMemoryDialog by remember { mutableStateOf(false) }
 
-    LaunchedEffect(projects) {
+    LaunchedEffect(projects, selectedProjectId) {
         if (selectedProjectId.isEmpty() || projects.none { it.id == selectedProjectId }) {
-            selectedProjectId = projects.firstOrNull()?.id.orEmpty()
-        }
-    }
-
-    val projectMemories = remember(memories, selectedProjectId, searchQuery) {
-        val q = searchQuery.trim().lowercase()
-        memories.filter { m ->
-            m.projectId == selectedProjectId &&
-                (q.isEmpty() || m.title.lowercase().contains(q) || m.text.lowercase().contains(q) || m.type.lowercase().contains(q))
+            onSelectProject(projects.firstOrNull()?.id.orEmpty())
         }
     }
 
     Box(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .imePadding(),
         contentAlignment = Alignment.TopCenter
     ) {
         Column(
@@ -110,13 +114,41 @@ fun MemoryScreen(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Project bar
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Project Memory", style = MaterialTheme.typography.titleMedium)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text("Project Memory", style = MaterialTheme.typography.titleMedium)
+                    if (secureScreenEnabled) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = ext.successSoft
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    Icons.Outlined.VerifiedUser,
+                                    contentDescription = "Screen capture protection active",
+                                    tint = ext.success,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = "Protected",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ext.success
+                                )
+                            }
+                        }
+                    }
+                }
                 OutlinedButton(
                     onClick = { showNewProjectDialog = true },
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
@@ -163,10 +195,10 @@ fun MemoryScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     projects.forEach { proj ->
-                        val count = memories.count { it.projectId == proj.id }
+                        val count = allMemories.count { it.projectId == proj.id }
                         FilterChip(
                             selected = proj.id == selectedProjectId,
-                            onClick = { selectedProjectId = proj.id },
+                            onClick = { onSelectProject(proj.id) },
                             label = { Text("${proj.name} ($count)") }
                         )
                     }
@@ -179,11 +211,13 @@ fun MemoryScreen(
                 ) {
                     OutlinedTextField(
                         value = searchQuery,
-                        onValueChange = { searchQuery = it },
+                        onValueChange = onSearchChange,
                         leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-                        placeholder = { Text("Search project notes, decisions…") },
+                        placeholder = { Text("Instant FTS search project notes…") },
                         singleLine = true,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("memory_search_input")
                     )
                     IconButton(onClick = { onDeleteProject(selectedProjectId) }) {
                         Icon(
@@ -206,7 +240,7 @@ fun MemoryScreen(
                     )
                 }
 
-                if (projectMemories.isEmpty()) {
+                if (filteredMemories.isEmpty()) {
                     Surface(
                         shape = MaterialTheme.shapes.large,
                         color = MaterialTheme.colorScheme.surface,
@@ -214,7 +248,8 @@ fun MemoryScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = "No entries in this project yet. Tap + to add a note, decision, or requirement.",
+                            text = if (searchQuery.isBlank()) "No entries in this project yet. Tap + to add a note, decision, or requirement."
+                            else "No matching memory entries found.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(20.dp)
@@ -226,7 +261,7 @@ fun MemoryScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         contentPadding = PaddingValues(bottom = 84.dp)
                     ) {
-                        items(projectMemories, key = { it.id }) { entry ->
+                        items(filteredMemories, key = { it.id }) { entry ->
                             val isAttached = entry.id in attachedMemoryIds
                             Card(
                                 shape = MaterialTheme.shapes.large,
