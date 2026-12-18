@@ -12,8 +12,26 @@ import android.service.quicksettings.TileService
  */
 class PromptQuickTileService : TileService() {
 
+    override fun onTileAdded() {
+        super.onTileAdded()
+        syncTileState()
+    }
+
     override fun onStartListening() {
         super.onStartListening()
+        syncTileState()
+    }
+
+    override fun onClick() {
+        super.onClick()
+        if (isLocked) {
+            unlockAndRun { launchQuickLibrarySheet() }
+        } else {
+            launchQuickLibrarySheet()
+        }
+    }
+
+    private fun syncTileState() {
         qsTile?.apply {
             state = Tile.STATE_ACTIVE
             label = getString(R.string.qs_tile_label)
@@ -24,8 +42,7 @@ class PromptQuickTileService : TileService() {
         }
     }
 
-    override fun onClick() {
-        super.onClick()
+    private fun launchQuickLibrarySheet() {
         val intent = Intent(this, QuickLibrarySheetActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         }

@@ -25,12 +25,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.CloudQueue
-import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.HelpOutline
@@ -82,7 +79,6 @@ import com.example.model.ProviderSettings
 import com.example.ui.components.ThemeSwatchDots
 import com.example.ui.theme.LocalExtendedColors
 import com.example.ui.theme.PROMPT_THEMES
-import com.example.viewmodel.CloudSyncState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -94,13 +90,10 @@ import java.util.UUID
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
-    userEmail: String?,
-    cloudSyncState: CloudSyncState,
     settings: AppSettings,
     apiKeys: ProviderApiKeys,
     frameworks: List<PromptFramework>,
     connectionTestStatus: String?,
-    onSignOut: () -> Unit,
     onSelectTheme: (String) -> Unit,
     onSelectEngine: (EngineType) -> Unit,
     onSaveProviderAndKeys: (ProviderSettings, ProviderApiKeys) -> Unit,
@@ -194,70 +187,7 @@ fun SettingsScreen(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // 1. Firebase Cloud Sync & Google Account Card
-            Card(
-                shape = MaterialTheme.shapes.large,
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Outlined.CloudSync, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("Firebase Cloud Sync", style = MaterialTheme.typography.titleMedium)
-                        }
-                        val (badgeBg, badgeFg, badgeLabel) = when (cloudSyncState) {
-                            is CloudSyncState.Connected -> Triple(ext.successSoft, ext.success, "Synced")
-                            is CloudSyncState.Syncing -> Triple(ext.accentSoft, ext.accentFg, "Connecting…")
-                            is CloudSyncState.Error -> Triple(ext.warningSoft, ext.warning, "Offline Cache")
-                        }
-                        Surface(shape = RoundedCornerShape(999.dp), color = badgeBg) {
-                            Text(
-                                text = badgeLabel,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = badgeFg,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
-
-                    Text(
-                        text = "Signed in as ${userEmail ?: "Google Account"}. Prompt Library, Project Memory, Custom Frameworks, Email Styles, and redacted History sync automatically via Firestore. Raw API keys never leave your device.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-
-                    if (cloudSyncState is CloudSyncState.Error) {
-                        Surface(shape = MaterialTheme.shapes.medium, color = ext.warningSoft) {
-                            Text(
-                                text = cloudSyncState.message,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = ext.warning,
-                                modifier = Modifier.padding(10.dp)
-                            )
-                        }
-                    }
-
-                    OutlinedButton(
-                        onClick = onSignOut,
-                        modifier = Modifier.testTag("sign_out_button")
-                    ) {
-                        Icon(Icons.AutoMirrored.Outlined.Logout, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Sign Out")
-                    }
-                }
-            }
-
-            // Insights & Android Shortcuts Guide Card
+            // 1. Insights & Android Shortcuts Guide Card
             Card(
                 shape = MaterialTheme.shapes.large,
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -403,28 +333,6 @@ fun SettingsScreen(
                     }
 
                     when (activeEngine) {
-                        EngineType.FIREBASE_AI -> {
-                            Surface(
-                                shape = MaterialTheme.shapes.medium,
-                                color = ext.accentSoft,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Icon(Icons.Outlined.Bolt, contentDescription = null, tint = ext.accentFg, modifier = Modifier.size(18.dp))
-                                    Text(
-                                        text = "Built-in Gemini AI is ready out of the box with no API key required. Powers live optimization, clarifying questions, 3 competing variants, and email replies.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = ext.accentFg
-                                    )
-                                }
-                            }
-                        }
                         EngineType.OFFLINE -> {
                             Text(
                                 text = "Offline templates work immediately with zero latency and zero network calls.",
@@ -526,7 +434,7 @@ fun SettingsScreen(
                         }
                     }
 
-                    if (activeEngine != EngineType.OFFLINE && activeEngine != EngineType.FIREBASE_AI) {
+                    if (activeEngine != EngineType.OFFLINE) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
                                 onClick = { onSaveProviderAndKeys(providerDraft, keysDraft) },

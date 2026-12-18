@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.Intent
 import android.os.Bundle
 import android.view.HapticFeedbackConstants
 import android.widget.Toast
@@ -31,14 +32,17 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Bookmarks
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.NorthEast
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -54,6 +58,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -81,16 +86,27 @@ class QuickLibrarySheetActivity : ComponentActivity() {
 
         setContent {
             var settings by remember { mutableStateOf(AppSettings()) }
+            var isInitialized by remember { mutableStateOf(false) }
             var query by remember { mutableStateOf("") }
             var results by remember { mutableStateOf<List<LibraryEntry>>(emptyList()) }
 
             LaunchedEffect(Unit) {
                 repository.initialize()
                 settings = repository.getCurrentSettings()
+                isInitialized = true
             }
 
-            LaunchedEffect(query) {
-                results = repository.searchLibraryFts(query)
+            LaunchedEffect(query, isInitialized) {
+                if (isInitialized) {
+                    val fetched = repository.searchLibraryFts(query)
+                    results = if (query.isBlank()) {
+                        fetched.sortedByDescending { entry ->
+                            entry.labels.any { it.equals("Favorite", ignoreCase = true) }
+                        }
+                    } else {
+                        fetched
+                    }
+                }
             }
 
             PromptOptimizerTheme(themeId = settings.themeId) {
@@ -222,7 +238,10 @@ private fun QuickLibrarySheetContent(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         TextButton(onClick = { fillingEntry = null }) { Text("Back") }
-                        Button(onClick = { copyAndClose(currentFilling.title, filledPreview) }) {
+                        Button(
+                            onClick = { copyAndClose(currentFilling.title, filledPreview) },
+                            modifier = Modifier.testTag("qs_sheet_copy_filled_button")
+                        ) {
                             Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("Copy & Return")
@@ -235,17 +254,41 @@ private fun QuickLibrarySheetContent(
                         leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
                         placeholder = { Text("Instant FTS search prompts & tags…") },
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("qs_sheet_search_input")
                     )
 
                     if (results.isEmpty()) {
-                        Text(
-                            text = if (query.isBlank()) "Save prompts in PromptOptimizer to access them instantly from Quick Settings."
-                            else "No matching prompts found.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(vertical = 18.dp)
-                        )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 18.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = if (query.isBlank()) "Save prompts in PromptOptimizer to access them instantly from Quick Settings."
+                                else "No matching prompts found.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            OutlinedButton(
+                                onClick = {
+                                    context.startActivity(
+                                        Intent(context, MainActivity::class.java).apply {
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                                        }
+                                    )
+                                    onDismiss()
+                                },
+                                modifier = Modifier.testTag("qs_sheet_open_app_button")
+                            ) {
+                                Icon(Icons.Outlined.NorthEast, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Open PromptOptimizer")
+                            }
+                        }
                     } else {
                         LazyColumn(
                             modifier = Modifier
@@ -272,12 +315,25 @@ private fun QuickLibrarySheetContent(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = entry.title,
-                                                style = MaterialTheme.typography.titleSmall,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                if (entry.labels.any { it.equals("Favorite", ignoreCase = true) }) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Star,
+                                                        contentDescription = "Favorite",
+                                                        tint = ext.warning,
+                                                        modifier = Modifier.size(14.dp)
+                                                    )
+                                                }
+                                                Text(
+                                                    text = entry.title,
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
                                             Spacer(Modifier.height(2.dp))
                                             Text(
                                                 text = entry.text,

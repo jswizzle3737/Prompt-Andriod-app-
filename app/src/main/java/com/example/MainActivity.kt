@@ -47,10 +47,8 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -61,7 +59,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.createSavedStateHandle
@@ -75,11 +72,6 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.data.PromptRepository
-import com.example.firebase.FirestoreSyncRepository
-import com.example.firebase.authStateFlow
-import com.example.firebase.configureAppCheck
-import com.example.firebase.signOutFromGoogle
-import com.example.model.AppSettings
 import com.example.model.EngineType
 import com.example.ui.components.HistoryDialog
 import com.example.ui.components.OnboardingGuideDialog
@@ -88,7 +80,6 @@ import com.example.ui.components.StarterPacksDialog
 import com.example.ui.components.ThemePickerDialog
 import com.example.ui.components.ThemeSwatchDots
 import com.example.ui.components.copyToClipboard
-import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.EmailScreen
 import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.MemoryScreen
@@ -98,9 +89,6 @@ import com.example.ui.theme.LocalExtendedColors
 import com.example.ui.theme.PromptOptimizerTheme
 import com.example.ui.theme.findPromptTheme
 import com.example.viewmodel.AppViewModel
-import com.google.firebase.Firebase
-import com.google.firebase.auth.auth
-import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.Serializable
@@ -139,40 +127,19 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        configureAppCheck(this, intent)
         enableEdgeToEdge()
         captureIncomingIntent(intent)
 
         setContent {
-            val auth = remember { Firebase.auth }
-            val currentUser by auth.authStateFlow()
-                .collectAsStateWithLifecycle(initialValue = auth.currentUser)
-
-            val themeRepo = remember { PromptRepository(applicationContext) }
-            val preAuthSettings by themeRepo.settingsFlow
-                .collectAsStateWithLifecycle(initialValue = AppSettings())
-
             val pendingShare by incomingShareFlow.collectAsStateWithLifecycle()
             val pendingShortcut by shortcutRouteFlow.collectAsStateWithLifecycle()
 
-            PromptOptimizerTheme(themeId = preAuthSettings.themeId) {
-                val user = currentUser
-                if (user == null) {
-                    // Mandatory Auth Gating: Feature ViewModels & Firestore listeners never start unauthenticated
-                    AuthScreen(onAuthSuccess = { /* authStateFlow updates automatically */ })
-                } else {
-                    key(user.uid) {
-                        AuthenticatedPromptOptimizerShell(
-                            currentUserId = user.uid,
-                            userEmail = user.email,
-                            incomingShare = pendingShare,
-                            onConsumeIncomingShare = { incomingShareFlow.value = null },
-                            shortcutRoute = pendingShortcut,
-                            onConsumeShortcutRoute = { shortcutRouteFlow.value = null }
-                        )
-                    }
-                }
-            }
+            PromptOptimizerShell(
+                incomingShare = pendingShare,
+                onConsumeIncomingShare = { incomingShareFlow.value = null },
+                shortcutRoute = pendingShortcut,
+                onConsumeShortcutRoute = { shortcutRouteFlow.value = null }
+            )
         }
     }
 
@@ -203,30 +170,21 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AuthenticatedPromptOptimizerShell(
-    currentUserId: String,
-    userEmail: String?,
+private fun PromptOptimizerShell(
     incomingShare: IncomingSharePayload?,
     onConsumeIncomingShare: () -> Unit,
     shortcutRoute: String?,
     onConsumeShortcutRoute: () -> Unit
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
 
     val viewModel: AppViewModel = viewModel(
-        key = currentUserId,
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY])
                 val savedState = createSavedStateHandle()
-                val databaseId = app.getString(R.string.firestore_database_id)
-                val firestore = FirebaseFirestore.getInstance(databaseId)
                 AppViewModel(
                     repository = PromptRepository(app.applicationContext),
-                    firestoreSync = FirestoreSyncRepository(firestore),
-                    currentUserId = currentUserId,
                     savedStateHandle = savedState
                 )
             }
@@ -238,7 +196,6 @@ private fun AuthenticatedPromptOptimizerShell(
 
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val apiKeys by viewModel.apiKeys.collectAsStateWithLifecycle()
-    val cloudSyncState by viewModel.cloudSyncState.collectAsStateWithLifecycle()
     val studioState by viewModel.studio.collectAsStateWithLifecycle()
     val emailState by viewModel.email.collectAsStateWithLifecycle()
     val frameworks by viewModel.frameworks.collectAsStateWithLifecycle()
@@ -265,10 +222,10 @@ private fun AuthenticatedPromptOptimizerShell(
     var showStarterPacks by remember { mutableStateOf(false) }
     var showAnalytics by remember { mutableStateOf(false) }
     var showOnboarding by remember { mutableStateOf(false) }
-    var checkedInitialOnboarding by remember(currentUserId) { mutableStateOf(false) }
+    var checkedInitialOnboarding by remember { mutableStateOf(false) }
     val latestSettings by rememberUpdatedState(settings)
 
-    LaunchedEffect(currentUserId) {
+    LaunchedEffect(Unit) {
         if (!checkedInitialOnboarding) {
             delay(450L)
             checkedInitialOnboarding = true
@@ -325,7 +282,8 @@ private fun AuthenticatedPromptOptimizerShell(
     val activeEngine = EngineType.fromId(settings.engineId)
     val ext = LocalExtendedColors.current
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+    PromptOptimizerTheme(themeId = settings.themeId) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useNavRail = maxWidth >= 600.dp
 
         Scaffold(
@@ -552,18 +510,10 @@ private fun AuthenticatedPromptOptimizerShell(
                         }
                         composable<SettingsRoute> {
                             SettingsScreen(
-                                userEmail = userEmail,
-                                cloudSyncState = cloudSyncState,
                                 settings = settings,
                                 apiKeys = apiKeys,
                                 frameworks = frameworks,
                                 connectionTestStatus = connectionTestStatus,
-                                onSignOut = {
-                                    signOutFromGoogle(
-                                        credentialManager = credentialManager,
-                                        scope = scope
-                                    )
-                                },
                                 onSelectTheme = viewModel::setTheme,
                                 onSelectEngine = viewModel::setEngine,
                                 onSaveProviderAndKeys = viewModel::saveProviderAndKeys,
@@ -644,5 +594,6 @@ private fun AuthenticatedPromptOptimizerShell(
                 viewModel.completeOnboarding()
             }
         )
+    }
     }
 }

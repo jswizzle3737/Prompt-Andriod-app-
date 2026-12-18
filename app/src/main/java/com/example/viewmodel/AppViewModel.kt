@@ -27,8 +27,6 @@ import com.example.domain.SmartShareDetector
 import com.example.domain.StarterPromptPack
 import com.example.domain.StarterPromptTemplate
 import com.example.domain.TraitResult
-import com.example.firebase.FirebaseAiEngine
-import com.example.firebase.FirestoreSyncRepository
 import com.example.model.AppSettings
 import com.example.model.BackupConflictStrategy
 import com.example.model.EmailStylePreset
@@ -46,7 +44,6 @@ import com.example.model.SmartShareBanner
 import com.example.network.AiProviderClient
 import com.example.network.ProviderResult
 import com.example.network.StreamEvent
-import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -56,7 +53,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -121,25 +117,12 @@ data class EmailStudioUiState(
     val errorMessage: String? = null
 )
 
-sealed interface CloudSyncState {
-    data object Syncing : CloudSyncState
-    data class Connected(val syncedCollections: Int) : CloudSyncState
-    data class Error(val message: String) : CloudSyncState
-}
-
-/**
- * Per-user scoped ViewModel instantiated via `viewModel(key = currentUserId, factory = ...)`
- * so signing out or switching Google accounts tears down all Firestore listeners cleanly.
- */
 class AppViewModel(
     private val repository: PromptRepository,
-    private val firestoreSync: FirestoreSyncRepository,
-    private val currentUserId: String,
     private val savedStateHandle: SavedStateHandle
 ) : ViewModel() {
 
     private val providerClient = AiProviderClient()
-    private val firebaseAiEngine = FirebaseAiEngine()
     private val json = Json { ignoreUnknownKeys = true }
 
     val settings: StateFlow<AppSettings> = repository.settingsFlow
@@ -164,9 +147,6 @@ class AppViewModel(
 
     val emailStyles: StateFlow<List<EmailStylePreset>> = repository.emailStyles
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), EmailEngine.DEFAULT_STYLE_PRESETS)
-
-    private val _cloudSyncState = MutableStateFlow<CloudSyncState>(CloudSyncState.Syncing)
-    val cloudSyncState: StateFlow<CloudSyncState> = _cloudSyncState.asStateFlow()
 
     val analytics: StateFlow<PromptAnalyticsSummary> = combine(history, library, memories) { hist, lib, mem ->
         withContext(Dispatchers.Default) {
@@ -276,11 +256,6 @@ class AppViewModel(
                     advisoryHints = EmailEngine.checkEmail(restoredIncoming, restoredEmailOut, restoredNotes)
                 )
             }
-
-            // Start authenticated real-time Firestore snapshot sync (gated by valid non-blank UID)
-            if (currentUserId.isNotBlank()) {
-                startCloudSyncObservers(currentUserId)
-            }
         }
 
         // Reactive Room FTS4 Library search (always off-main-thread on Dispatchers.IO)
@@ -297,50 +272,6 @@ class AppViewModel(
                 .collect { (proj, q) ->
                     _filteredMemories.value = repository.searchMemoriesFts(q, proj)
                 }
-        }
-    }
-
-    private fun <T> observeCloudCollection(
-        label: String,
-        flow: Flow<T>,
-        onData: suspend (T) -> Unit
-    ) {
-        viewModelScope.launch {
-            flow.catch { error ->
-                val firestoreError = generateSequence(error) { it.cause }
-                    .filterIsInstance<FirebaseFirestoreException>()
-                    .firstOrNull()
-                if (firestoreError == null && error is CancellationException) throw error
-                val rootError = firestoreError ?: error
-                Log.w(TAG, "Cloud sync stream error ($label)", rootError)
-                _cloudSyncState.value = CloudSyncState.Error(rootError.message ?: "Cloud sync unavailable ($label)")
-            }.collect { data ->
-                onData(data)
-                if (_cloudSyncState.value !is CloudSyncState.Error) {
-                    _cloudSyncState.value = CloudSyncState.Connected(syncedCollections = 6)
-                }
-            }
-        }
-    }
-
-    private fun startCloudSyncObservers(uid: String) {
-        observeCloudCollection("library", firestoreSync.observeLibrary(uid)) { items ->
-            if (items.isNotEmpty()) repository.mirrorLibraryFromCloud(items)
-        }
-        observeCloudCollection("memoryProjects", firestoreSync.observeMemoryProjects(uid)) { items ->
-            if (items.isNotEmpty()) repository.mirrorMemoryProjectsFromCloud(items)
-        }
-        observeCloudCollection("memoryEntries", firestoreSync.observeMemoryEntries(uid)) { items ->
-            if (items.isNotEmpty()) repository.mirrorMemoriesFromCloud(items)
-        }
-        observeCloudCollection("frameworks", firestoreSync.observeFrameworks(uid)) { items ->
-            if (items.isNotEmpty()) repository.mirrorFrameworksFromCloud(items)
-        }
-        observeCloudCollection("emailStyles", firestoreSync.observeEmailStyles(uid)) { items ->
-            if (items.isNotEmpty()) repository.mirrorEmailStylesFromCloud(items)
-        }
-        observeCloudCollection("history", firestoreSync.observeHistory(uid)) { items ->
-            if (items.isNotEmpty()) repository.mirrorHistoryFromCloud(items)
         }
     }
 
@@ -674,62 +605,6 @@ class AppViewModel(
                 return@launch
             }
 
-            if (engine == EngineType.FIREBASE_AI) {
-                val (sysPrompt, userMsg, fw) = PromptEngine.buildProviderPrompts(request, allFrameworks)
-                _studio.update {
-                    it.copy(
-                        isOptimizing = true,
-                        isStreaming = true,
-                        originalDraftBeforeResult = trimmed,
-                        resolvedFrameworkName = fw.name,
-                        resolvedFrameworkId = fw.id,
-                        usedEngineLabel = "${engine.label} · streaming…",
-                        resultText = "",
-                        errorMessage = null,
-                        canFallbackOffline = false,
-                        pendingFallbackQuickActionId = quickActionId,
-                        statusNotice = if (!currentSettings.maskPiiBeforeSending) {
-                            "Warning: PII masking is OFF for this live request."
-                        } else null
-                    )
-                }
-                try {
-                    val result = firebaseAiEngine.streamCompletion(
-                        systemPrompt = sysPrompt,
-                        userPrompt = userMsg,
-                        maskPiiBeforeSending = currentSettings.maskPiiBeforeSending,
-                        onDelta = { acc -> _studio.update { it.copy(resultText = acc) } }
-                    )
-                    val maskNote = if (result.maskedPii) {
-                        "Sensitive details were masked before sending and restored locally."
-                    } else null
-                    finalizeStudioResult(
-                        originalDraft = trimmed,
-                        outputText = result.text,
-                        resolvedFw = fw,
-                        engineLabel = result.modelUsed,
-                        quickActionId = quickActionId,
-                        notice = maskNote,
-                        maskedPii = result.maskedPii,
-                        saveHistory = currentSettings.saveHistory
-                    )
-                } catch (ce: CancellationException) {
-                    throw ce
-                } catch (e: Exception) {
-                    Log.e(TAG, "Firebase AI optimization failed", e)
-                    _studio.update {
-                        it.copy(
-                            isOptimizing = false,
-                            isStreaming = false,
-                            canFallbackOffline = true,
-                            pendingFallbackQuickActionId = quickActionId,
-                            errorMessage = "Built-in Gemini error: ${e.localizedMessage ?: "Request interrupted"}"
-                        )
-                    }
-                }
-                return@launch
-            }
-
             val (sysPrompt, userMsg, fw) = PromptEngine.buildProviderPrompts(request, allFrameworks)
             val keys = repository.getApiKeys()
 
@@ -894,7 +769,6 @@ class AppViewModel(
                 engineId = engineLabel,
                 score = metrics.score.score
             )
-            firestoreSync.recordHistory(histEntry)
         }
     }
 
@@ -941,13 +815,13 @@ class AppViewModel(
         }
     }
 
-    // --- Library (Local Room FTS4 + Authenticated Firestore Sync) ---
+    // --- Library (Local Room FTS4) ---
     fun saveCurrentToLibrary(title: String, labels: String) {
         val st = _studio.value
         val body = st.resultText.ifBlank { st.draft }.trim()
         if (body.isEmpty()) return
         viewModelScope.launch {
-            val saved = repository.saveLibraryEntry(
+            repository.saveLibraryEntry(
                 title = title,
                 text = body,
                 original = st.draft,
@@ -955,19 +829,15 @@ class AppViewModel(
                 framework = st.resolvedFrameworkName,
                 engine = st.usedEngineLabel
             )
-            firestoreSync.createLibraryEntry(saved)
-                .onFailure { _cloudSyncState.value = CloudSyncState.Error(it.message ?: "Cloud sync pending") }
-            showToast("Saved & synced to Prompt Library")
+            showToast("Saved to Prompt Library")
         }
     }
 
     fun addLibraryPrompt(title: String, text: String, labels: String) {
         if (text.isBlank()) return
         viewModelScope.launch {
-            val saved = repository.saveLibraryEntry(title = title, text = text, labelsInput = labels)
-            firestoreSync.createLibraryEntry(saved)
-                .onFailure { _cloudSyncState.value = CloudSyncState.Error(it.message ?: "Cloud sync pending") }
-            showToast("Prompt added & synced")
+            repository.saveLibraryEntry(title = title, text = text, labelsInput = labels)
+            showToast("Prompt added to Library")
         }
     }
 
@@ -975,40 +845,31 @@ class AppViewModel(
         if (text.isBlank()) return
         viewModelScope.launch {
             repository.updateLibraryEntry(id, title, text, labels)
-            val normalized = PromptEngine.normalizeLabels(labels)
-            firestoreSync.updateLibraryEntry(id, title, text, normalized)
-                .onFailure { _cloudSyncState.value = CloudSyncState.Error(it.message ?: "Cloud sync pending") }
-            showToast("Prompt updated & synced")
+            showToast("Prompt updated")
         }
     }
 
     fun toggleFavorite(id: String) {
         viewModelScope.launch {
             repository.toggleFavoriteLibraryEntry(id)
-            repository.getLibraryById(id)?.let { updated ->
-                firestoreSync.updateLibraryEntry(updated.id, updated.title, updated.text, updated.labels)
-            }
         }
     }
 
     fun deleteLibraryPrompt(id: String) {
         viewModelScope.launch {
             repository.deleteLibraryEntry(id)
-            firestoreSync.deleteLibraryEntry(id)
             clearTemplateVariables(id)
             showToast("Prompt deleted")
         }
     }
 
-    // --- Project Memory (Local Room FTS4 + Authenticated Firestore Sync) ---
+    // --- Project Memory (Local Room FTS4) ---
     fun createProject(name: String, onError: (String) -> Unit) {
         viewModelScope.launch {
             repository.createMemoryProject(name)
                 .onSuccess { proj ->
                     _memoryProjectFilter.value = proj.id
-                    firestoreSync.createMemoryProject(proj)
-                        .onFailure { _cloudSyncState.value = CloudSyncState.Error(it.message ?: "Cloud sync pending") }
-                    showToast("Project \"${proj.name}\" created & synced")
+                    showToast("Project \"${proj.name}\" created")
                 }
                 .onFailure { onError(it.message ?: "Could not create project") }
         }
@@ -1016,9 +877,7 @@ class AppViewModel(
 
     fun deleteProject(projectId: String) {
         viewModelScope.launch {
-            val childIds = memories.value.filter { it.projectId == projectId }.map { it.id }
             repository.deleteMemoryProject(projectId)
-            firestoreSync.deleteMemoryProject(projectId, childIds)
             _studio.update { st ->
                 val validIds = memories.value.filter { it.projectId != projectId }.map { it.id }.toSet()
                 st.copy(attachedMemoryIds = st.attachedMemoryIds.intersect(validIds))
@@ -1030,14 +889,8 @@ class AppViewModel(
     fun addMemory(projectId: String, title: String, text: String, type: String, isPrivate: Boolean, onError: (String) -> Unit) {
         viewModelScope.launch {
             repository.addMemoryEntry(projectId, title, text, type, isPrivate)
-                .onSuccess { entry ->
-                    // Ensure parent project exists in Firestore before creating memory entry
-                    projects.value.find { it.id == projectId }?.let { parent ->
-                        firestoreSync.createMemoryProject(parent)
-                    }
-                    firestoreSync.createMemoryEntry(entry)
-                        .onFailure { _cloudSyncState.value = CloudSyncState.Error(it.message ?: "Cloud sync pending") }
-                    showToast("Memory entry saved & synced")
+                .onSuccess {
+                    showToast("Memory entry saved locally")
                 }
                 .onFailure { onError(it.message ?: "Could not save memory") }
         }
@@ -1047,11 +900,8 @@ class AppViewModel(
         viewModelScope.launch {
             repository.toggleMemoryPrivacy(entryId)
             val updated = repository.getMemoryById(entryId)
-            if (updated != null) {
-                if (updated.isPrivate) {
-                    _studio.update { it.copy(attachedMemoryIds = it.attachedMemoryIds - entryId) }
-                }
-                firestoreSync.updateMemoryPrivacy(entryId, updated.isPrivate)
+            if (updated != null && updated.isPrivate) {
+                _studio.update { it.copy(attachedMemoryIds = it.attachedMemoryIds - entryId) }
             }
         }
     }
@@ -1059,7 +909,6 @@ class AppViewModel(
     fun deleteMemory(entryId: String) {
         viewModelScope.launch {
             repository.deleteMemoryEntry(entryId)
-            firestoreSync.deleteMemoryEntry(entryId)
             _studio.update { it.copy(attachedMemoryIds = it.attachedMemoryIds - entryId) }
         }
     }
@@ -1122,8 +971,7 @@ class AppViewModel(
         val updated = preset.copy(instructions = instructions.trim().take(3000))
         viewModelScope.launch {
             repository.saveEmailStyle(updated)
-            firestoreSync.upsertEmailStyle(updated)
-            showToast("Saved & synced ${preset.name} writing style")
+            showToast("Saved ${preset.name} writing style")
         }
     }
 
@@ -1134,7 +982,6 @@ class AppViewModel(
         val updated = preset.copy(instructions = merged)
         viewModelScope.launch {
             repository.saveEmailStyle(updated)
-            firestoreSync.upsertEmailStyle(updated)
             _email.update { it.copy(learnedTraits = it.learnedTraits - trait) }
             showToast("Added preference to ${preset.name} style")
         }
@@ -1193,60 +1040,6 @@ class AppViewModel(
                         statusNotice = if (forceOffline) "Generated with offline fallback (${preset.name} style)"
                         else "Generated locally (${preset.name} style)"
                     )
-                }
-                return@launch
-            }
-
-            if (engine == EngineType.FIREBASE_AI) {
-                val payload = EmailEngine.buildProviderTask(task, st.incomingEmail, st.notes, st.draftOutput, preset)
-                _email.update {
-                    it.copy(
-                        isGenerating = true,
-                        isStreaming = true,
-                        errorMessage = null,
-                        canFallbackOffline = false,
-                        pendingFallbackTask = task,
-                        statusNotice = if (!currentSettings.maskPiiBeforeSending) {
-                            "Warning: PII masking is OFF for this live email request."
-                        } else "Streaming via Built-in Gemini…"
-                    )
-                }
-                try {
-                    val result = firebaseAiEngine.streamCompletion(
-                        systemPrompt = payload.systemPrompt,
-                        userPrompt = payload.userMessage,
-                        maskPiiBeforeSending = currentSettings.maskPiiBeforeSending,
-                        onDelta = { acc -> _email.update { it.copy(draftOutput = acc) } }
-                    )
-                    savedStateHandle[KEY_EMAIL_OUTPUT] = result.text
-                    repository.saveDraft(KEY_EMAIL_OUTPUT, result.text)
-                    _email.update {
-                        it.copy(
-                            isGenerating = false,
-                            isStreaming = false,
-                            draftOutput = result.text,
-                            lastGeneratedDraft = result.text,
-                            advisoryHints = EmailEngine.checkEmail(it.incomingEmail, result.text, it.notes),
-                            learnedTraits = emptyList(),
-                            lastMaskedPii = result.maskedPii,
-                            canFallbackOffline = false,
-                            statusNotice = "Generated via ${result.modelUsed} (${preset.name} style)" +
-                                if (result.maskedPii) " · PII masked & restored" else ""
-                        )
-                    }
-                } catch (ce: CancellationException) {
-                    throw ce
-                } catch (e: Exception) {
-                    Log.e(TAG, "Firebase AI email generation failed", e)
-                    _email.update {
-                        it.copy(
-                            isGenerating = false,
-                            isStreaming = false,
-                            canFallbackOffline = true,
-                            pendingFallbackTask = task,
-                            errorMessage = "Built-in Gemini error: ${e.localizedMessage ?: "Request interrupted"}"
-                        )
-                    }
                 }
                 return@launch
             }
@@ -1408,18 +1201,12 @@ class AppViewModel(
             _studio.update { it.copy(errorMessage = "Enter a draft prompt first to clarify it.") }
             return
         }
-        val currentSettings = settings.value
-        val engine = EngineType.fromId(currentSettings.engineId)
 
         viewModelScope.launch {
             _studio.update { it.copy(isLoadingClarify = true, errorMessage = null) }
             try {
-                val questions = if (engine == EngineType.FIREBASE_AI) {
-                    firebaseAiEngine.generateClarifyingQuestions(trimmed, currentSettings.maskPiiBeforeSending)
-                } else {
-                    withContext(Dispatchers.Default) {
-                        PromptCoachingEngine.generateOfflineClarifyingQuestions(trimmed)
-                    }
+                val questions = withContext(Dispatchers.Default) {
+                    PromptCoachingEngine.generateOfflineClarifyingQuestions(trimmed)
                 }
                 _studio.update { it.copy(isLoadingClarify = false, clarifyingQuestions = questions) }
             } catch (ce: CancellationException) {
@@ -1493,23 +1280,8 @@ class AppViewModel(
         viewModelScope.launch {
             _studio.update { it.copy(isLoadingVariants = true, errorMessage = null) }
             try {
-                val (rawVariants, modelLabel) = if (engine == EngineType.FIREBASE_AI) {
-                    val contextNote = buildString {
-                        if (state.selectedTargetProfileId.isNotBlank()) {
-                            PromptEngine.TARGET_PROFILES.find { it.id == state.selectedTargetProfileId }?.let {
-                                appendLine("Target model: ${it.name}. ${it.systemGuidance}")
-                            }
-                        }
-                        if (attached.isNotEmpty()) {
-                            appendLine("Attached memory context:")
-                            attached.forEach { appendLine("- ${it.title}: ${it.text.take(260)}") }
-                        }
-                    }
-                    firebaseAiEngine.generatePromptVariants(trimmed, contextNote, currentSettings.maskPiiBeforeSending)
-                } else {
-                    withContext(Dispatchers.Default) {
-                        PromptCoachingEngine.generateOfflineVariants(request, frameworks.value) to "Offline Templates"
-                    }
+                val (rawVariants, modelLabel) = withContext(Dispatchers.Default) {
+                    PromptCoachingEngine.generateOfflineVariants(request, frameworks.value) to "Offline Templates"
                 }
                 val options = withContext(Dispatchers.Default) {
                     rawVariants.map { v ->
@@ -1589,12 +1361,11 @@ class AppViewModel(
 
     fun importStarterTemplate(template: StarterPromptTemplate) {
         viewModelScope.launch {
-            val saved = repository.saveLibraryEntry(
+            repository.saveLibraryEntry(
                 title = template.title,
                 text = template.text,
                 labelsInput = template.labels.joinToString(", ")
             )
-            firestoreSync.createLibraryEntry(saved)
             showToast("Saved \"${template.title}\" to Library")
         }
     }
@@ -1605,12 +1376,11 @@ class AppViewModel(
             var added = 0
             pack.templates.forEach { tpl ->
                 if (tpl.title.lowercase() !in existingTitles) {
-                    val saved = repository.saveLibraryEntry(
+                    repository.saveLibraryEntry(
                         title = tpl.title,
                         text = tpl.text,
                         labelsInput = tpl.labels.joinToString(", ")
                     )
-                    firestoreSync.createLibraryEntry(saved)
                     added++
                 }
             }
@@ -1642,15 +1412,13 @@ class AppViewModel(
     fun upsertCustomFramework(framework: PromptFramework) {
         viewModelScope.launch {
             repository.upsertFramework(framework)
-            firestoreSync.upsertFramework(framework)
-            showToast("Saved & synced framework \"${framework.name}\"")
+            showToast("Saved framework \"${framework.name}\"")
         }
     }
 
     fun deleteFramework(id: String) {
         viewModelScope.launch {
             repository.deleteFramework(id)
-            firestoreSync.deleteFramework(id)
             showToast("Framework removed")
         }
     }
@@ -1664,9 +1432,7 @@ class AppViewModel(
 
     fun clearHistory() {
         viewModelScope.launch {
-            val ids = history.value.map { it.id }
             repository.clearHistory()
-            firestoreSync.clearHistory(ids)
             showToast("Prompt history cleared")
         }
     }
@@ -1680,14 +1446,7 @@ class AppViewModel(
         strategy: BackupConflictStrategy,
         passphrase: String?
     ): Result<ImportSummary> = runCatching {
-        val summary = repository.importBackupJson(rawText, strategy, passphrase)
-        // Push newly imported entries to Firestore in background
-        viewModelScope.launch {
-            library.value.forEach { firestoreSync.createLibraryEntry(it) }
-            projects.value.forEach { firestoreSync.createMemoryProject(it) }
-            memories.value.forEach { firestoreSync.createMemoryEntry(it) }
-        }
-        summary
+        repository.importBackupJson(rawText, strategy, passphrase)
     }
 
     private data class StudioMetrics(

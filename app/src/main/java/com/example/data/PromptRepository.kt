@@ -391,41 +391,6 @@ class PromptRepository(private val context: Context) {
         db.emailStyleDao().insert(preset.toEntity())
     }
 
-    // --- Cloud Snapshot Mirroring into Local Room (keeps Room FTS4 & Quick Tile fresh) ---
-    suspend fun mirrorLibraryFromCloud(entries: List<LibraryEntry>) = withContext(Dispatchers.IO) {
-        val existingById = db.libraryDao().getAll().associateBy { it.id }
-        entries.forEach { item ->
-            val rowId = existingById[item.id]?.rowId ?: 0L
-            db.libraryDao().insert(item.toEntity(rowId))
-        }
-    }
-
-    suspend fun mirrorMemoryProjectsFromCloud(items: List<MemoryProject>) = withContext(Dispatchers.IO) {
-        items.forEach { db.memoryDao().insertProject(it.toEntity()) }
-    }
-
-    suspend fun mirrorMemoriesFromCloud(items: List<MemoryEntry>) = withContext(Dispatchers.IO) {
-        val existingById = db.memoryDao().getAllMemories().associateBy { it.id }
-        items.forEach { item ->
-            val rowId = existingById[item.id]?.rowId ?: 0L
-            db.memoryDao().insertMemory(item.toEntity(rowId))
-        }
-    }
-
-    suspend fun mirrorFrameworksFromCloud(items: List<PromptFramework>) = withContext(Dispatchers.IO) {
-        items.forEachIndexed { idx, fw ->
-            db.frameworkDao().insert(fw.toEntity(idx + 100))
-        }
-    }
-
-    suspend fun mirrorEmailStylesFromCloud(items: List<EmailStylePreset>) = withContext(Dispatchers.IO) {
-        items.forEach { db.emailStyleDao().insert(it.toEntity()) }
-    }
-
-    suspend fun mirrorHistoryFromCloud(items: List<HistoryEntry>) = withContext(Dispatchers.IO) {
-        items.forEach { db.historyDao().insert(it.toEntity()) }
-    }
-
     suspend fun getLibraryById(id: String): LibraryEntry? = withContext(Dispatchers.IO) {
         db.libraryDao().getById(id)?.toModel()
     }

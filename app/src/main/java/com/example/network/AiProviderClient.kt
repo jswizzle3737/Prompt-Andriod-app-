@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
@@ -48,7 +49,8 @@ sealed class StreamEvent {
  * transmitted in outgoing request payloads when PII redaction is enabled.
  */
 private class PiiRedactionInterceptor(
-    private val enforceRedaction: Boolean
+    private val enforceRedaction: Boolean,
+    private val json: Json
 ) : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
@@ -58,7 +60,7 @@ private class PiiRedactionInterceptor(
         val buffer = Buffer()
         request.body!!.writeTo(buffer)
         val rawBody = buffer.readUtf8()
-        val sanitizedBody = SecretsGuard.redactCredentials(rawBody)
+        val sanitizedBody = redactJsonSafely(rawBody)
         val finalRequest = if (sanitizedBody != rawBody) {
             request.newBuilder()
                 .method(request.method, sanitizedBody.toRequestBody(request.body!!.contentType()))
@@ -67,6 +69,24 @@ private class PiiRedactionInterceptor(
             request
         }
         return chain.proceed(finalRequest)
+    }
+
+    private fun redactJsonSafely(raw: String): String {
+        val parsed = runCatching { json.parseToJsonElement(raw) }.getOrNull()
+            ?: return SecretsGuard.redactCredentials(raw)
+        val sanitized = sanitizeElement(parsed)
+        return json.encodeToString(JsonElement.serializer(), sanitized)
+    }
+
+    private fun sanitizeElement(element: JsonElement): JsonElement = when (element) {
+        is JsonObject -> JsonObject(element.mapValues { (_, v) -> sanitizeElement(v) })
+        is JsonArray -> JsonArray(element.map { sanitizeElement(it) })
+        is JsonPrimitive -> if (element.isString) {
+            val redacted = SecretsGuard.redactCredentials(element.content)
+            if (redacted != element.content) JsonPrimitive(redacted) else element
+        } else {
+            element
+        }
     }
 }
 
@@ -78,7 +98,7 @@ class AiProviderClient {
     private fun buildClient(timeoutSec: Int, enforcePiiRedaction: Boolean): OkHttpClient {
         val clamped = timeoutSec.coerceIn(10, 120).toLong()
         return OkHttpClient.Builder()
-            .addInterceptor(PiiRedactionInterceptor(enforcePiiRedaction))
+            .addInterceptor(PiiRedactionInterceptor(enforcePiiRedaction, json))
             .connectTimeout(clamped, TimeUnit.SECONDS)
             .readTimeout(clamped, TimeUnit.SECONDS)
             .writeTimeout(clamped, TimeUnit.SECONDS)
@@ -269,7 +289,6 @@ class AiProviderClient {
             stream = true
         )
         EngineType.OFFLINE -> throw IllegalStateException("Offline engine")
-        EngineType.FIREBASE_AI -> throw IllegalStateException("Use FirebaseAiEngine for Built-in Gemini")
     }
 
     private fun buildNonStreamingRequest(
@@ -319,7 +338,6 @@ class AiProviderClient {
             stream = false
         )
         EngineType.OFFLINE -> throw IllegalStateException("Offline engine")
-        EngineType.FIREBASE_AI -> throw IllegalStateException("Use FirebaseAiEngine for Built-in Gemini")
     }
 
     private fun openAiRequest(
@@ -440,7 +458,7 @@ class AiProviderClient {
                         ?.mapNotNull { it.jsonObject["text"]?.jsonPrimitive?.contentOrNull }
                         ?.joinToString("")
                 }
-                EngineType.OFFLINE, EngineType.FIREBASE_AI -> null
+                EngineType.OFFLINE -> null
             }
         }.getOrNull()
     }
@@ -463,7 +481,7 @@ class AiProviderClient {
                     ?.mapNotNull { it.jsonObject["text"]?.jsonPrimitive?.contentOrNull }
                     ?.joinToString("").orEmpty()
             }
-            EngineType.OFFLINE, EngineType.FIREBASE_AI -> ""
+            EngineType.OFFLINE -> ""
         }
     }
 

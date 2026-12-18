@@ -363,8 +363,8 @@ fun OnboardingGuideDialog(
             ) {
                 GuideRow(
                     icon = Icons.Outlined.Bolt,
-                    title = "Live Gemini AI Ready Out of the Box",
-                    body = "Built-in Gemini AI works right away with no API key required. You can still switch to Offline or your own provider key anytime in Settings."
+                    title = "Instant Offline + 5 Live AI Providers",
+                    body = "Start optimizing immediately with built-in offline templates—no account needed. Add your own key for FreeLLMAPI, OpenRouter, Gemini, OpenAI, or Claude in Settings anytime, encrypted with Android Keystore."
                 )
                 GuideRow(
                     icon = Icons.Outlined.TouchApp,

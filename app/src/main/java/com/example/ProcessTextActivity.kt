@@ -33,9 +33,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Done
+import androidx.compose.material.icons.outlined.NorthEast
+import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -50,6 +53,7 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -61,6 +65,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -71,8 +76,6 @@ import com.example.domain.OptimizationRequest
 import com.example.domain.PromptEngine
 import com.example.domain.SecretsGuard
 import com.example.domain.SmartShareDetector
-import com.example.firebase.FirebaseAiEngine
-import com.example.firebase.configureAppCheck
 import com.example.model.AppSettings
 import com.example.model.EngineType
 import com.example.model.PromptFramework
@@ -82,7 +85,6 @@ import com.example.network.StreamEvent
 import com.example.ui.components.copyToClipboard
 import com.example.ui.theme.LocalExtendedColors
 import com.example.ui.theme.PromptOptimizerTheme
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -96,7 +98,6 @@ class ProcessTextActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        configureAppCheck(this, intent)
         enableEdgeToEdge()
 
         val selectedText = intent?.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString().orEmpty().trim()
@@ -109,7 +110,6 @@ class ProcessTextActivity : ComponentActivity() {
 
         val repository = PromptRepository(applicationContext)
         val providerClient = AiProviderClient()
-        val firebaseAiEngine = FirebaseAiEngine()
 
         setContent {
             var settings by remember { mutableStateOf(AppSettings()) }
@@ -131,7 +131,6 @@ class ProcessTextActivity : ComponentActivity() {
                     frameworks = frameworks,
                     apiKeys = apiKeys,
                     providerClient = providerClient,
-                    firebaseAiEngine = firebaseAiEngine,
                     onReplaceInPlace = { replacement ->
                         val resultIntent = Intent().putExtra(Intent.EXTRA_PROCESS_TEXT, replacement)
                         setResult(Activity.RESULT_OK, resultIntent)
@@ -152,7 +151,6 @@ private fun ProcessTextSheet(
     frameworks: List<PromptFramework>,
     apiKeys: ProviderApiKeys,
     providerClient: AiProviderClient,
-    firebaseAiEngine: FirebaseAiEngine,
     onReplaceInPlace: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -160,6 +158,7 @@ private fun ProcessTextSheet(
     val view = LocalView.current
     val scope = rememberCoroutineScope()
     val ext = LocalExtendedColors.current
+    val activeEngine = remember(settings.engineId) { EngineType.fromId(settings.engineId) }
 
     var isEmailMode by remember { mutableStateOf(SmartShareDetector.looksLikeEmail(selectedText)) }
     var selectedFrameworkId by remember { mutableStateOf("auto") }
@@ -239,41 +238,23 @@ private fun ProcessTextSheet(
         }
 
         activeJob = scope.launch {
-            if (engine == EngineType.FIREBASE_AI) {
-                try {
-                    val result = firebaseAiEngine.streamCompletion(
-                        systemPrompt = sysPrompt,
-                        userPrompt = userMsg,
-                        maskPiiBeforeSending = settings.maskPiiBeforeSending,
-                        onDelta = { partial -> outputText = partial }
-                    )
-                    outputText = result.text
-                    isRunning = false
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    isRunning = false
-                    errorMsg = e.message ?: "Built-in Gemini failed. Try Offline Fallback."
-                }
-            } else {
-                providerClient.generateStream(
-                    engine = engine,
-                    settings = settings.provider,
-                    apiKeys = apiKeys,
-                    systemPrompt = sysPrompt,
-                    userMessage = userMsg,
-                    maskPii = settings.maskPiiBeforeSending
-                ).collect { event ->
-                    when (event) {
-                        is StreamEvent.Chunk -> outputText = event.accumulated
-                        is StreamEvent.Completed -> {
-                            outputText = event.finalText
-                            isRunning = false
-                        }
-                        is StreamEvent.Error -> {
-                            isRunning = false
-                            errorMsg = event.message
-                        }
+            providerClient.generateStream(
+                engine = engine,
+                settings = settings.provider,
+                apiKeys = apiKeys,
+                systemPrompt = sysPrompt,
+                userMessage = userMsg,
+                maskPii = settings.maskPiiBeforeSending
+            ).collect { event ->
+                when (event) {
+                    is StreamEvent.Chunk -> outputText = event.accumulated
+                    is StreamEvent.Completed -> {
+                        outputText = event.finalText
+                        isRunning = false
+                    }
+                    is StreamEvent.Error -> {
+                        isRunning = false
+                        errorMsg = event.message
                     }
                 }
             }
@@ -324,18 +305,54 @@ private fun ProcessTextSheet(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         Icon(
                             imageVector = Icons.Default.AutoAwesome,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(18.dp)
                         )
-                        Spacer(Modifier.width(8.dp))
                         Text("Optimize / Reply", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = ext.accentSoft
+                        ) {
+                            Text(
+                                text = activeEngine.label,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ext.accentFg,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
                     }
                     IconButton(onClick = onDismiss) {
                         Icon(Icons.Outlined.Close, contentDescription = "Close", modifier = Modifier.size(20.dp))
+                    }
+                }
+
+                if (hasSensitive) {
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        color = ext.warningSoft,
+                        border = BorderStroke(1.dp, ext.warning.copy(alpha = 0.45f))
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(Icons.Outlined.Shield, contentDescription = null, tint = ext.warning, modifier = Modifier.size(15.dp))
+                            Text(
+                                text = "Credentials detected — clipboard preview will be hidden.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
                     }
                 }
 
@@ -447,6 +464,44 @@ private fun ProcessTextSheet(
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (activeEngine != EngineType.OFFLINE && !isRunning) {
+                        TextButton(
+                            onClick = { runTransform(if (isEmailMode) "reply" else null) },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            modifier = Modifier.testTag("process_text_live_button")
+                        ) {
+                            Icon(Icons.Outlined.Bolt, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Optimize Live")
+                        }
+                    } else {
+                        Spacer(Modifier.width(4.dp))
+                    }
+                    TextButton(
+                        onClick = {
+                            val sendIntent = Intent(context, MainActivity::class.java).apply {
+                                action = Intent.ACTION_SEND
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, outputText.ifBlank { selectedText })
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                            }
+                            context.startActivity(sendIntent)
+                            onDismiss()
+                        },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        modifier = Modifier.testTag("process_text_open_app_button")
+                    ) {
+                        Icon(Icons.Outlined.NorthEast, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Open in App")
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     if (isRunning) {
@@ -455,7 +510,9 @@ private fun ProcessTextSheet(
                                 activeJob?.cancel()
                                 isRunning = false
                             },
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("process_text_cancel_button")
                         ) {
                             Icon(Icons.Outlined.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
@@ -468,7 +525,9 @@ private fun ProcessTextSheet(
                                     view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
                                     onReplaceInPlace(outputText.ifBlank { selectedText })
                                 },
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("process_text_replace_button")
                             ) {
                                 Icon(Icons.Outlined.Done, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
@@ -487,7 +546,9 @@ private fun ProcessTextSheet(
                                 Toast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
                                 onDismiss()
                             },
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("process_text_copy_button")
                         ) {
                             Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))

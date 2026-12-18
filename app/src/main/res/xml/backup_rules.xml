@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <exclude domain="file" path="keystore_api_vault.bin" />
+    <exclude domain="file" path="keystore_api_vault.bin.tmp" />
+    <exclude domain="database" path="prompt_optimizer_v1.db" />
+    <exclude domain="database" path="prompt_optimizer_v1.db-wal" />
+    <exclude domain="database" path="prompt_optimizer_v1.db-shm" />
+</full-backup-content>

@@ -138,9 +138,15 @@ class SecureKeyVault(private val context: Context) {
     }
 
     private fun derivePassphraseKey(passphrase: String, salt: ByteArray, iterations: Int): SecretKeySpec {
+        val chars = passphrase.toCharArray()
         val factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
-        val spec = PBEKeySpec(passphrase.toCharArray(), salt, iterations, 256)
-        val bytes = factory.generateSecret(spec).encoded
-        return SecretKeySpec(bytes, "AES")
+        val spec = PBEKeySpec(chars, salt, iterations, 256)
+        return try {
+            val bytes = factory.generateSecret(spec).encoded
+            SecretKeySpec(bytes, "AES")
+        } finally {
+            spec.clearPassword()
+            chars.fill('\u0000')
+        }
     }
 }
