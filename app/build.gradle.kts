@@ -1,8 +1,38 @@
+import java.util.Base64
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
+}
+
+/** First non-blank value among the env vars [envPrimary], [envLegacy] and the Gradle property [property]. */
+fun envOrProperty(envPrimary: String, envLegacy: String, property: String): String =
+    listOf(System.getenv(envPrimary), System.getenv(envLegacy), project.findProperty(property) as? String)
+        .firstOrNull { !it.isNullOrBlank() }
+        .orEmpty()
+
+/**
+ * Release upload key, in this order:
+ * 1. RELEASE_KEYSTORE_BASE64 (a base64 .jks from a CI secret), decoded into build/signing/upload.jks
+ * 2. RELEASE_KEYSTORE_PATH / KEYSTORE_FILE env var, or the RELEASE_STORE_FILE Gradle property
+ * 3. release.keystore at the repo root
+ * Returns null when none exists. Never commit the keystore or its base64 text.
+ */
+fun releaseKeystoreFile(): File? {
+    System.getenv("RELEASE_KEYSTORE_BASE64")?.takeIf { it.isNotBlank() }?.let { b64 ->
+        return layout.buildDirectory.file("signing/upload.jks").get().asFile.apply {
+            parentFile.mkdirs()
+            writeBytes(Base64.getMimeDecoder().decode(b64))
+        }
+    }
+    val path = listOf(
+        System.getenv("RELEASE_KEYSTORE_PATH"),
+        System.getenv("KEYSTORE_FILE"),
+        project.findProperty("RELEASE_STORE_FILE") as? String
+    ).firstOrNull { !it.isNullOrBlank() } ?: "${rootDir}/release.keystore"
+    return file(path).takeIf { it.exists() }
 }
 
 android {
@@ -24,26 +54,13 @@ android {
             keyAlias = "androiddebugkey"
             keyPassword = "android"
         }
-        val releaseStorePath = System.getenv("RELEASE_KEYSTORE_PATH")
-            ?: System.getenv("KEYSTORE_FILE")
-            ?: (project.findProperty("RELEASE_STORE_FILE") as? String)
-            ?: "${rootDir}/release.keystore"
-        val releaseStoreFile = file(releaseStorePath)
-        if (releaseStoreFile.exists()) {
+        val releaseStoreFile = releaseKeystoreFile()
+        if (releaseStoreFile != null) {
             create("release") {
                 storeFile = releaseStoreFile
-                storePassword = System.getenv("RELEASE_KEYSTORE_PASSWORD")
-                    ?: System.getenv("KEYSTORE_PASSWORD")
-                    ?: (project.findProperty("RELEASE_STORE_PASSWORD") as? String)
-                    ?: ""
-                keyAlias = System.getenv("RELEASE_KEY_ALIAS")
-                    ?: System.getenv("KEY_ALIAS")
-                    ?: (project.findProperty("RELEASE_KEY_ALIAS") as? String)
-                    ?: ""
-                keyPassword = System.getenv("RELEASE_KEY_PASSWORD")
-                    ?: System.getenv("KEY_PASSWORD")
-                    ?: (project.findProperty("RELEASE_KEY_PASSWORD") as? String)
-                    ?: ""
+                storePassword = envOrProperty("RELEASE_KEYSTORE_PASSWORD", "KEYSTORE_PASSWORD", "RELEASE_STORE_PASSWORD")
+                keyAlias = envOrProperty("RELEASE_KEY_ALIAS", "KEY_ALIAS", "RELEASE_KEY_ALIAS")
+                keyPassword = envOrProperty("RELEASE_KEY_PASSWORD", "KEY_PASSWORD", "RELEASE_KEY_PASSWORD")
             }
         }
     }
@@ -96,4 +113,18 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.okhttp)
     debugImplementation(libs.androidx.compose.ui.tooling)
+}
+
+// Fail release packaging without the upload key, so an unsigned bundle never reaches Play.
+gradle.taskGraph.whenReady {
+    val packagesRelease = allTasks.any { task ->
+        task.project == project && (task.name == "bundleRelease" || task.name == "assembleRelease" ||
+            task.name == "packageRelease" || task.name == "packageReleaseBundle")
+    }
+    if (packagesRelease && android.signingConfigs.findByName("release") == null) {
+        throw GradleException(
+            "Release signing missing: set RELEASE_KEYSTORE_BASE64 (or RELEASE_KEYSTORE_PATH) " +
+                "plus RELEASE_KEYSTORE_PASSWORD, RELEASE_KEY_ALIAS and RELEASE_KEY_PASSWORD."
+        )
+    }
 }
