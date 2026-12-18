@@ -377,6 +377,17 @@ private fun ProcessTextSheet(
                     ) { Text("Email Reply") }
                 }
 
+                // Pre-flight warning: text selected in Gmail or a chat app often holds addresses and
+                // names. Make it explicit when a live provider would receive it unredacted.
+                val liveEngine = EngineType.fromId(settings.engineId)
+                if (!settings.maskPiiBeforeSending && liveEngine != EngineType.OFFLINE) {
+                    Text(
+                        text = "Redaction is off. Live actions send this text to ${liveEngine.label} without masking emails, phone numbers or keys.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+
                 // Quick Actions strip
                 Row(
                     modifier = Modifier
