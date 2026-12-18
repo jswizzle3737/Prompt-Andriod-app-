@@ -1,0 +1,14 @@
+Transform rough ideas into structured, high-performance prompts right on your Android phone or tablet—completely offline out of the box, or connected to your preferred AI provider.
+
+KEY FEATURES
+• Optimizer Studio: Simple & Advanced modes with 7 built-in frameworks (Smart Expand, RTF, CREATE, Reasoning, Concise, Expert Brief, GC Review) plus Auto detection, 9 task modes, editing intensity controls, target AI profiles (Claude, ChatGPT, Gemini, Perplexity, DeepSeek, Grok, Copilot, Mistral), Quick Actions, and multi-step workflows.
+• Rubric Scoring & Word Diff: Live quality rubric scoring, technique chips, lexical intent checks, Inline/Split word-level Diff Compare, and revision history.
+• Privacy & Secret Guard: Automatic detection and one-tap redaction of API keys, tokens, and passwords, plus reversible PII masking before provider requests.
+• Prompt Library & {{variable}} Templates: Save, search, favorite, label, and reuse prompt templates with interactive fill-in-the-blank variables.
+• Private Project Memory: Keep local notes, requirements, and decisions organized by project, and attach up to 3 non-private excerpts to Studio optimizations.
+• Email Replies Studio: Professional, Personal, and Technical presets to draft, summarize, polish, or shorten replies with pre-send advisory checks.
+• Android Native Integrations: Highlight text in any app and tap "Optimize / Reply", share text directly into PromptOptimizer, or pull up your library from a Quick Settings tile.
+• 15 Interface Themes: Ink, Paper, Terminal, Ember, Harbor, Contrast, Amethyst, Midnight, Aurora, Manuscript, Sand, Glacier, Meadow, Rose, and Ochre.
+
+PROVIDERS
+Works immediately offline with zero API keys required. Optionally connect OpenRouter, Google Gemini, OpenAI, Anthropic Claude, or a local FreeLLMAPI gateway using keys stored encrypted in Android Keystore.

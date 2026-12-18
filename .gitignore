@@ -16,3 +16,19 @@ firebase-debug.log
 # Local OS metadata
 .DS_Store
 Thumbs.db
+
+# Release signing & Play Console credentials (never commit)
+*.keystore
+*.jks
+*.p12
+*.pk8
+keystore.properties
+google-play*.json
+service-account*.json
+play-store*.json
+
+# Fastlane generated outputs
+fastlane/report.xml
+fastlane/Preview.html
+fastlane/screenshots/
+

@@ -1,0 +1,5 @@
+Initial Play Store testing release (v3.1.0):
+- Optimizer Studio with 7 frameworks, Auto detection, Quick Actions, and Diff Compare
+- Offline engine out of the box plus optional Gemini, OpenAI, Anthropic, OpenRouter, and FreeLLMAPI support
+- Prompt Library with {{variable}} templates, Private Project Memory, and Email Replies Studio
+- Android text-selection "Optimize / Reply" sheet and Quick Settings Prompt Library tile
