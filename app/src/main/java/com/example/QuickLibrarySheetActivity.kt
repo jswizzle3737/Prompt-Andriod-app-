@@ -3,7 +3,6 @@ package com.example
 import android.content.Intent
 import android.os.Bundle
 import android.view.HapticFeedbackConstants
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -68,6 +67,7 @@ import com.example.domain.SecretsGuard
 import com.example.model.AppSettings
 import com.example.model.LibraryEntry
 import com.example.ui.components.copyToClipboard
+import com.example.ui.components.showCopyConfirmation
 import com.example.ui.theme.LocalExtendedColors
 import com.example.ui.theme.PromptOptimizerTheme
 
@@ -156,9 +156,9 @@ private fun QuickLibrarySheetContent(
             context = context,
             label = label,
             text = text,
-            isSensitive = SecretsGuard.hasCredentials(text)
+            isSensitive = SecretsGuard.containsSensitive(text)
         )
-        Toast.makeText(context, "Copied \"$label\"", Toast.LENGTH_SHORT).show()
+        showCopyConfirmation(context, "Copied \"$label\"")
         onDismiss()
     }
 
