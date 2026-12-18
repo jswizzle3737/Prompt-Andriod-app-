@@ -7,9 +7,12 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.ImportSummary
 import com.example.data.PromptRepository
 import com.example.domain.DiffSegment
+import com.example.domain.DiffStats
+import com.example.domain.DiffViewMode
 import com.example.domain.EmailEngine
 import com.example.domain.EmailTask
 import com.example.domain.ExplanationChip
+import com.example.domain.LineDiffRow
 import com.example.domain.OptimizationRequest
 import com.example.domain.PromptEngine
 import com.example.domain.PromptScore
@@ -71,10 +74,13 @@ data class StudioUiState(
     val resolvedFrameworkId: String = "",
     val usedEngineLabel: String = "",
     val score: PromptScore? = null,
+    val originalScore: PromptScore? = null,
     val evaluation: RewriteEvaluation? = null,
     val chips: List<ExplanationChip> = emptyList(),
     val diffSegments: List<DiffSegment> = emptyList(),
-    val showDiff: Boolean = false,
+    val diffStats: DiffStats? = null,
+    val sideBySideRows: List<LineDiffRow> = emptyList(),
+    val diffViewMode: DiffViewMode = DiffViewMode.FINAL,
     val versions: List<PromptVersion> = emptyList(),
     val activeVersionIndex: Int = -1,
     val detectedSecrets: List<String> = emptyList(),
@@ -449,9 +455,13 @@ class AppViewModel(
                 originalDraftBeforeResult = "",
                 resultText = "",
                 score = null,
+                originalScore = null,
                 evaluation = null,
                 chips = emptyList(),
                 diffSegments = emptyList(),
+                diffStats = null,
+                sideBySideRows = emptyList(),
+                diffViewMode = DiffViewMode.FINAL,
                 versions = emptyList(),
                 activeVersionIndex = -1,
                 detectedSecrets = emptyList(),
@@ -484,8 +494,8 @@ class AppViewModel(
         _studio.update { it.copy(selectedProfileId = id) }
     }
 
-    fun setShowDiff(show: Boolean) {
-        _studio.update { it.copy(showDiff = show) }
+    fun setDiffViewMode(mode: DiffViewMode) {
+        _studio.update { it.copy(diffViewMode = mode) }
     }
 
     fun acceptOptimizedResult() {
@@ -496,8 +506,11 @@ class AppViewModel(
         _studio.update {
             it.copy(
                 originalDraftBeforeResult = accepted,
+                originalScore = st.score,
                 diffSegments = emptyList(),
-                showDiff = false,
+                diffStats = null,
+                sideBySideRows = emptyList(),
+                diffViewMode = DiffViewMode.FINAL,
                 statusNotice = "Accepted rewrite as your active draft."
             )
         }
@@ -512,10 +525,13 @@ class AppViewModel(
             it.copy(
                 resultText = "",
                 score = null,
+                originalScore = null,
                 evaluation = null,
                 chips = emptyList(),
                 diffSegments = emptyList(),
-                showDiff = false,
+                diffStats = null,
+                sideBySideRows = emptyList(),
+                diffViewMode = DiffViewMode.FINAL,
                 statusNotice = "Reverted to original draft."
             )
         }
@@ -526,11 +542,20 @@ class AppViewModel(
         val st = _studio.value
         val version = st.versions.getOrNull(index) ?: return
         val base = st.originalDraftBeforeResult.ifBlank { st.draft }
+        val wordDiff = ScorerAndDiff.computeWordDiff(base, version.text)
+        val stats = ScorerAndDiff.computeDiffStats(wordDiff)
+        val sideBySide = ScorerAndDiff.computeSideBySideDiff(base, version.text)
+        val eval = ScorerAndDiff.evaluateRewrite(base, version.text)
+        val verScore = ScorerAndDiff.scorePrompt(version.text, st.resolvedFrameworkId.ifBlank { null })
         _studio.update {
             it.copy(
                 activeVersionIndex = index,
                 resultText = version.text,
-                diffSegments = ScorerAndDiff.computeWordDiff(base, version.text)
+                score = verScore,
+                evaluation = eval,
+                diffSegments = wordDiff,
+                diffStats = stats,
+                sideBySideRows = sideBySide
             )
         }
     }
@@ -718,13 +743,16 @@ class AppViewModel(
         saveHistory: Boolean
     ) {
         val state = _studio.value
-        val (score, evaluation, chips, diff) = withContext(Dispatchers.Default) {
+        val metrics = withContext(Dispatchers.Default) {
             val signals = if (engineLabel.startsWith("Offline")) PromptEngine.analyzePromptSignals(originalDraft) else null
             val sc = ScorerAndDiff.scorePrompt(outputText, resolvedFw.id)
+            val origSc = ScorerAndDiff.scorePrompt(originalDraft, resolvedFw.id)
             val ev = ScorerAndDiff.evaluateRewrite(originalDraft, outputText)
             val ch = PromptEngine.buildExplanationChips(resolvedFw.id, state.selectedTargetProfileId, signals?.signal)
             val df = ScorerAndDiff.computeWordDiff(originalDraft, outputText)
-            StudioMetrics(sc, ev, ch, df)
+            val stats = ScorerAndDiff.computeDiffStats(df)
+            val sbs = ScorerAndDiff.computeSideBySideDiff(originalDraft, outputText)
+            StudioMetrics(sc, origSc, ev, ch, df, stats, sbs)
         }
 
         val existingVersions = if (state.versions.isEmpty()) {
@@ -735,7 +763,7 @@ class AppViewModel(
                     text = originalDraft,
                     frameworkName = "Draft",
                     engineLabel = "Original",
-                    score = ScorerAndDiff.scorePrompt(originalDraft, resolvedFw.id).score
+                    score = metrics.originalScore.score
                 )
             )
         } else state.versions
@@ -747,7 +775,7 @@ class AppViewModel(
             text = outputText,
             frameworkName = resolvedFw.name,
             engineLabel = engineLabel,
-            score = score.score
+            score = metrics.score.score
         )
         val updatedVersions = (existingVersions + newVersion).takeLast(13)
 
@@ -760,10 +788,13 @@ class AppViewModel(
                 resolvedFrameworkName = resolvedFw.name,
                 resolvedFrameworkId = resolvedFw.id,
                 usedEngineLabel = engineLabel,
-                score = score,
-                evaluation = evaluation,
-                chips = chips,
-                diffSegments = diff,
+                score = metrics.score,
+                originalScore = metrics.originalScore,
+                evaluation = metrics.evaluation,
+                chips = metrics.chips,
+                diffSegments = metrics.diff,
+                diffStats = metrics.diffStats,
+                sideBySideRows = metrics.sideBySideRows,
                 versions = updatedVersions,
                 activeVersionIndex = updatedVersions.lastIndex,
                 lastMaskedPii = maskedPii,
@@ -780,7 +811,7 @@ class AppViewModel(
                 frameworkId = resolvedFw.id,
                 frameworkName = resolvedFw.name,
                 engineId = engineLabel,
-                score = score.score
+                score = metrics.score.score
             )
             firestoreSync.recordHistory(histEntry)
         }
@@ -1284,9 +1315,12 @@ class AppViewModel(
 
     private data class StudioMetrics(
         val score: PromptScore,
+        val originalScore: PromptScore,
         val evaluation: RewriteEvaluation,
         val chips: List<ExplanationChip>,
-        val diff: List<DiffSegment>
+        val diff: List<DiffSegment>,
+        val diffStats: DiffStats,
+        val sideBySideRows: List<LineDiffRow>
     )
 
     companion object {

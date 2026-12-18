@@ -34,4 +34,13 @@
     <string name="cd_save_library">Save to prompt library</string>
     <string name="cd_history">Open prompt history</string>
     <string name="cd_clear_draft">Clear draft text</string>
+    <string name="diff_mode_final">Final</string>
+    <string name="diff_mode_inline">Inline</string>
+    <string name="diff_mode_split">Split</string>
+    <string name="diff_original_label">Original Draft</string>
+    <string name="diff_optimized_label">Optimized</string>
+    <string name="diff_compare_title">Prompt Comparison</string>
+    <string name="cd_expand_diff">Expand full-screen comparison</string>
+    <string name="cd_close_diff">Close full-screen comparison</string>
+    <string name="cd_copy_original">Copy original prompt</string>
 </resources>

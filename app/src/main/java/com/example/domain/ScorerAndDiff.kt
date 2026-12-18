@@ -35,9 +35,27 @@ data class RewriteEvaluation(
 
 enum class DiffOp { EQUAL, INSERT, DELETE }
 
+enum class DiffViewMode { FINAL, INLINE, SIDE_BY_SIDE }
+
+enum class LineDiffKind { UNCHANGED, MODIFIED, REMOVED, ADDED }
+
 data class DiffSegment(
     val op: DiffOp,
     val text: String
+)
+
+data class DiffStats(
+    val addedWords: Int,
+    val removedWords: Int,
+    val unchangedWords: Int
+)
+
+data class LineDiffRow(
+    val leftLineNumber: Int?,
+    val rightLineNumber: Int?,
+    val leftSegments: List<DiffSegment>,
+    val rightSegments: List<DiffSegment>,
+    val kind: LineDiffKind
 )
 
 object ScorerAndDiff {
@@ -257,5 +275,173 @@ object ScorerAndDiff {
             }
         }
         return merged
+    }
+
+    /**
+     * Summarizes added, removed, and unchanged word counts from computed diff segments.
+     */
+    fun computeDiffStats(segments: List<DiffSegment>): DiffStats {
+        var added = 0
+        var removed = 0
+        var unchanged = 0
+        for (seg in segments) {
+            val count = wordCount(seg.text)
+            when (seg.op) {
+                DiffOp.INSERT -> added += count
+                DiffOp.DELETE -> removed += count
+                DiffOp.EQUAL -> unchanged += count
+            }
+        }
+        return DiffStats(addedWords = added, removedWords = removed, unchangedWords = unchanged)
+    }
+
+    /**
+     * Computes aligned side-by-side comparison rows using line-level LCS paired with
+     * intra-line word-level highlighting so original and optimized sections align cleanly.
+     */
+    fun computeSideBySideDiff(original: String, revised: String): List<LineDiffRow> {
+        val leftLines = original.replace("\r\n", "\n").split("\n")
+        val rightLines = revised.replace("\r\n", "\n").split("\n")
+
+        if (leftLines.size > 240 || rightLines.size > 240) {
+            val maxRows = maxOf(leftLines.size, rightLines.size)
+            return List(maxRows) { idx ->
+                val l = leftLines.getOrNull(idx)
+                val r = rightLines.getOrNull(idx)
+                when {
+                    l != null && r != null && l == r -> LineDiffRow(
+                        leftLineNumber = idx + 1,
+                        rightLineNumber = idx + 1,
+                        leftSegments = listOf(DiffSegment(DiffOp.EQUAL, l)),
+                        rightSegments = listOf(DiffSegment(DiffOp.EQUAL, r)),
+                        kind = LineDiffKind.UNCHANGED
+                    )
+                    l != null && r != null -> LineDiffRow(
+                        leftLineNumber = idx + 1,
+                        rightLineNumber = idx + 1,
+                        leftSegments = listOf(DiffSegment(DiffOp.DELETE, l)),
+                        rightSegments = listOf(DiffSegment(DiffOp.INSERT, r)),
+                        kind = LineDiffKind.MODIFIED
+                    )
+                    l != null -> LineDiffRow(
+                        leftLineNumber = idx + 1,
+                        rightLineNumber = null,
+                        leftSegments = listOf(DiffSegment(DiffOp.DELETE, l)),
+                        rightSegments = emptyList(),
+                        kind = LineDiffKind.REMOVED
+                    )
+                    else -> LineDiffRow(
+                        leftLineNumber = null,
+                        rightLineNumber = idx + 1,
+                        leftSegments = emptyList(),
+                        rightSegments = listOf(DiffSegment(DiffOp.INSERT, r.orEmpty())),
+                        kind = LineDiffKind.ADDED
+                    )
+                }
+            }
+        }
+
+        val n = leftLines.size
+        val m = rightLines.size
+        val dp = Array(n + 1) { IntArray(m + 1) }
+        for (i in n - 1 downTo 0) {
+            for (j in m - 1 downTo 0) {
+                dp[i][j] = if (leftLines[i].trim() == rightLines[j].trim()) {
+                    dp[i + 1][j + 1] + 1
+                } else {
+                    maxOf(dp[i + 1][j], dp[i][j + 1])
+                }
+            }
+        }
+
+        val rows = mutableListOf<LineDiffRow>()
+        val pendingRemoved = mutableListOf<Pair<Int, String>>()
+        val pendingAdded = mutableListOf<Pair<Int, String>>()
+
+        fun flushPending() {
+            if (pendingRemoved.isEmpty() && pendingAdded.isEmpty()) return
+            val pairs = minOf(pendingRemoved.size, pendingAdded.size)
+            for (k in 0 until pairs) {
+                val (lNum, lText) = pendingRemoved[k]
+                val (rNum, rText) = pendingAdded[k]
+                val wordSegs = computeWordDiff(lText, rText)
+                val lSegs = wordSegs.filter { it.op != DiffOp.INSERT }
+                val rSegs = wordSegs.filter { it.op != DiffOp.DELETE }
+                rows.add(
+                    LineDiffRow(
+                        leftLineNumber = lNum,
+                        rightLineNumber = rNum,
+                        leftSegments = lSegs.ifEmpty { listOf(DiffSegment(DiffOp.EQUAL, lText)) },
+                        rightSegments = rSegs.ifEmpty { listOf(DiffSegment(DiffOp.EQUAL, rText)) },
+                        kind = LineDiffKind.MODIFIED
+                    )
+                )
+            }
+            for (k in pairs until pendingRemoved.size) {
+                val (lNum, lText) = pendingRemoved[k]
+                rows.add(
+                    LineDiffRow(
+                        leftLineNumber = lNum,
+                        rightLineNumber = null,
+                        leftSegments = listOf(DiffSegment(DiffOp.DELETE, lText)),
+                        rightSegments = emptyList(),
+                        kind = LineDiffKind.REMOVED
+                    )
+                )
+            }
+            for (k in pairs until pendingAdded.size) {
+                val (rNum, rText) = pendingAdded[k]
+                rows.add(
+                    LineDiffRow(
+                        leftLineNumber = null,
+                        rightLineNumber = rNum,
+                        leftSegments = emptyList(),
+                        rightSegments = listOf(DiffSegment(DiffOp.INSERT, rText)),
+                        kind = LineDiffKind.ADDED
+                    )
+                )
+            }
+            pendingRemoved.clear()
+            pendingAdded.clear()
+        }
+
+        var i = 0
+        var j = 0
+        while (i < n && j < m) {
+            when {
+                leftLines[i].trim() == rightLines[j].trim() -> {
+                    flushPending()
+                    rows.add(
+                        LineDiffRow(
+                            leftLineNumber = i + 1,
+                            rightLineNumber = j + 1,
+                            leftSegments = listOf(DiffSegment(DiffOp.EQUAL, leftLines[i])),
+                            rightSegments = listOf(DiffSegment(DiffOp.EQUAL, rightLines[j])),
+                            kind = LineDiffKind.UNCHANGED
+                        )
+                    )
+                    i++
+                    j++
+                }
+                dp[i + 1][j] >= dp[i][j + 1] -> {
+                    pendingRemoved.add((i + 1) to leftLines[i])
+                    i++
+                }
+                else -> {
+                    pendingAdded.add((j + 1) to rightLines[j])
+                    j++
+                }
+            }
+        }
+        while (i < n) {
+            pendingRemoved.add((i + 1) to leftLines[i])
+            i++
+        }
+        while (j < m) {
+            pendingAdded.add((j + 1) to rightLines[j])
+            j++
+        }
+        flushPending()
+        return rows
     }
 }

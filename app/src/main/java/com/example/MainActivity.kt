@@ -406,7 +406,7 @@ private fun AuthenticatedPromptOptimizerShell(
                                 onSelectIntensity = viewModel::selectIntensity,
                                 onSelectTargetProfile = viewModel::selectTargetProfile,
                                 onSelectProfile = viewModel::selectProfile,
-                                onSetShowDiff = viewModel::setShowDiff,
+                                onSelectDiffViewMode = viewModel::setDiffViewMode,
                                 onAcceptResult = viewModel::acceptOptimizedResult,
                                 onRevertResult = viewModel::revertToOriginalDraft,
                                 onSelectVersion = viewModel::selectVersion,

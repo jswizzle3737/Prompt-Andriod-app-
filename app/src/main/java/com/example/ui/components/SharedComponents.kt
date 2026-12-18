@@ -31,6 +31,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.outlined.CompareArrows
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.History
@@ -65,7 +66,9 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.example.domain.DiffOp
 import com.example.domain.DiffSegment
+import com.example.domain.DiffViewMode
 import com.example.domain.PromptEngine
+import com.example.domain.ScorerAndDiff
 import com.example.model.HistoryEntry
 import com.example.ui.theme.LocalExtendedColors
 import com.example.ui.theme.PROMPT_THEMES
@@ -343,6 +346,7 @@ fun HistoryDialog(
     onDismiss: () -> Unit
 ) {
     val formatter = remember { SimpleDateFormat("MMM d, HH:mm", Locale.getDefault()) }
+    var comparingEntry by remember { mutableStateOf<HistoryEntry?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -432,6 +436,14 @@ fun HistoryDialog(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.End
                                 ) {
+                                    TextButton(
+                                        onClick = { comparingEntry = item },
+                                        modifier = Modifier.testTag("history_compare_button_${item.id}")
+                                    ) {
+                                        Icon(Icons.Outlined.CompareArrows, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Compare")
+                                    }
                                     TextButton(onClick = { onCopy(item.optimized) }) {
                                         Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(4.dp))
@@ -456,6 +468,22 @@ fun HistoryDialog(
             TextButton(onClick = onDismiss) { Text("Done") }
         }
     )
+
+    comparingEntry?.let { entry ->
+        val origScore = remember(entry.id) { ScorerAndDiff.scorePrompt(entry.original, entry.frameworkId).score }
+        val optScore = remember(entry.id) { ScorerAndDiff.scorePrompt(entry.optimized, entry.frameworkId).score }
+        FullScreenDiffDialog(
+            originalText = entry.original,
+            optimizedText = entry.optimized,
+            subtitle = "${entry.frameworkName} · ${entry.engineId}",
+            initialMode = DiffViewMode.SIDE_BY_SIDE,
+            originalScore = origScore,
+            optimizedScore = optScore,
+            onCopyOriginal = { onCopy(entry.original) },
+            onCopyOptimized = { onCopy(entry.optimized) },
+            onDismiss = { comparingEntry = null }
+        )
+    }
 }
 
 @Composable

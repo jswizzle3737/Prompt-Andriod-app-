@@ -76,7 +76,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.text.selection.SelectionContainer
 import com.example.R
+import com.example.domain.DiffViewMode
 import com.example.domain.PromptEngine
 import com.example.domain.ScorerAndDiff
 import com.example.model.AppSettings
@@ -85,10 +87,14 @@ import com.example.model.MemoryEntry
 import com.example.model.OptimizationIntensity
 import com.example.model.PromptFramework
 import com.example.model.SmartShareBanner
+import com.example.ui.components.DiffModeSelector
+import com.example.ui.components.DiffSummaryStrip
+import com.example.ui.components.FullScreenDiffDialog
+import com.example.ui.components.InlineDiffPanel
 import com.example.ui.components.SaveToLibraryDialog
 import com.example.ui.components.ScoreBadge
 import com.example.ui.components.SectionLabelRow
-import com.example.ui.components.WordDiffBlock
+import com.example.ui.components.SideBySideDiffPanel
 import com.example.ui.components.copyToClipboard
 import com.example.ui.components.sharePlainText
 import com.example.ui.theme.LocalExtendedColors
@@ -110,7 +116,7 @@ fun StudioScreen(
     onSelectIntensity: (OptimizationIntensity) -> Unit,
     onSelectTargetProfile: (String) -> Unit,
     onSelectProfile: (String) -> Unit,
-    onSetShowDiff: (Boolean) -> Unit,
+    onSelectDiffViewMode: (DiffViewMode) -> Unit,
     onAcceptResult: () -> Unit,
     onRevertResult: () -> Unit,
     onSelectVersion: (Int) -> Unit,
@@ -131,6 +137,7 @@ fun StudioScreen(
 
     var showSaveDialog by remember { mutableStateOf(false) }
     var showControlsSheet by remember { mutableStateOf(false) }
+    var showFullScreenDiff by remember { mutableStateOf(false) }
 
     val draftWords = remember(state.draft) { ScorerAndDiff.wordCount(state.draft) }
     val draftTokens = remember(state.draft) { ScorerAndDiff.estimateTokens(state.draft) }
@@ -514,22 +521,19 @@ fun StudioScreen(
                             }
                         }
 
-                        // Mobile-First Segmented Toggle: Final Only vs Inline Word-Level Compare Diff
+                        // 3-Way Segmented Toggle: Final | Inline | Split
                         if (!state.isStreaming && state.diffSegments.isNotEmpty()) {
-                            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                                SegmentedButton(
-                                    selected = !state.showDiff,
-                                    onClick = { onSetShowDiff(false) },
-                                    shape = SegmentedButtonDefaults.itemShape(0, 2),
-                                    modifier = Modifier.testTag("result_final_only_tab")
-                                ) { Text("Final Only") }
-                                SegmentedButton(
-                                    selected = state.showDiff,
-                                    onClick = { onSetShowDiff(true) },
-                                    shape = SegmentedButtonDefaults.itemShape(1, 2),
-                                    modifier = Modifier.testTag("result_compare_diff_tab")
-                                ) { Text("Compare Diff") }
-                            }
+                            DiffModeSelector(
+                                mode = state.diffViewMode,
+                                onSelectMode = onSelectDiffViewMode
+                            )
+
+                            DiffSummaryStrip(
+                                stats = state.diffStats,
+                                originalScore = state.originalScore?.score,
+                                optimizedScore = state.score?.score,
+                                onExpandFullScreen = { showFullScreenDiff = true }
+                            )
                         }
 
                         // Versions strip
@@ -550,30 +554,40 @@ fun StudioScreen(
                             }
                         }
 
-                        // Final text or inline annotated WordDiffBlock
+                        // Final text, Inline Diff, or Side-by-Side Split Diff
                         Surface(
                             shape = MaterialTheme.shapes.medium,
                             color = ext.sunken,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                         ) {
-                            if (state.showDiff && state.diffSegments.isNotEmpty()) {
-                                WordDiffBlock(
-                                    segments = state.diffSegments,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(12.dp)
-                                        .testTag("inline_word_diff_block")
-                                )
-                            } else {
-                                Text(
-                                    text = state.resultText,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(12.dp)
-                                        .testTag("optimized_result_text")
-                                )
+                            when {
+                                !state.isStreaming && state.diffViewMode == DiffViewMode.INLINE && state.diffSegments.isNotEmpty() -> {
+                                    InlineDiffPanel(
+                                        segments = state.diffSegments,
+                                        modifier = Modifier.padding(12.dp)
+                                    )
+                                }
+                                !state.isStreaming && state.diffViewMode == DiffViewMode.SIDE_BY_SIDE && state.sideBySideRows.isNotEmpty() -> {
+                                    val origText = state.originalDraftBeforeResult.ifBlank { state.draft }
+                                    SideBySideDiffPanel(
+                                        rows = state.sideBySideRows,
+                                        originalWordCount = state.evaluation?.wordsBefore ?: ScorerAndDiff.wordCount(origText),
+                                        optimizedWordCount = state.evaluation?.wordsAfter ?: ScorerAndDiff.wordCount(state.resultText)
+                                    )
+                                }
+                                else -> {
+                                    SelectionContainer {
+                                        Text(
+                                            text = state.resultText,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(12.dp)
+                                                .testTag("optimized_result_text")
+                                        )
+                                    }
+                                }
                             }
                         }
 
@@ -903,6 +917,37 @@ fun StudioScreen(
             initialText = state.resultText.ifBlank { state.draft },
             onSave = onSaveToLibrary,
             onDismiss = { showSaveDialog = false }
+        )
+    }
+
+    if (showFullScreenDiff && state.resultText.isNotEmpty()) {
+        val originalSource = state.originalDraftBeforeResult.ifBlank { state.draft }
+        val isSensitiveCopy = state.detectedSecrets.isNotEmpty() ||
+            state.lastMaskedPii ||
+            state.attachedMemoryIds.isNotEmpty()
+        FullScreenDiffDialog(
+            originalText = originalSource,
+            optimizedText = state.resultText,
+            subtitle = "${state.resolvedFrameworkName} · ${state.usedEngineLabel}",
+            initialMode = if (state.diffViewMode == DiffViewMode.FINAL) DiffViewMode.SIDE_BY_SIDE else state.diffViewMode,
+            originalScore = state.originalScore?.score,
+            optimizedScore = state.score?.score,
+            onCopyOriginal = {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                copyToClipboard(context, "Original Prompt", originalSource, isSensitive = isSensitiveCopy)
+                onToast("Copied original draft")
+            },
+            onCopyOptimized = {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                copyToClipboard(context, "Optimized Prompt", state.resultText, isSensitive = isSensitiveCopy)
+                onToast(
+                    if (isSensitiveCopy) "Copied privately (clipboard preview hidden)"
+                    else "Copied optimized prompt"
+                )
+            },
+            onAccept = onAcceptResult,
+            onRevert = onRevertResult,
+            onDismiss = { showFullScreenDiff = false }
         )
     }
 }
