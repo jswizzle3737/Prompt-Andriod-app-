@@ -71,7 +71,6 @@ import com.example.domain.PromptEngine
 import com.example.domain.ScorerAndDiff
 import com.example.model.HistoryEntry
 import com.example.ui.theme.LocalExtendedColors
-import com.example.ui.theme.PROMPT_THEMES
 import com.example.ui.theme.PromptThemeSpec
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -138,7 +137,7 @@ fun ThemeSwatchDots(spec: PromptThemeSpec, modifier: Modifier = Modifier) {
         horizontalArrangement = Arrangement.spacedBy(3.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        listOf(spec.canvas, spec.surface, spec.accent).forEach { swatch ->
+        listOf(spec.colors.canvas, spec.colors.surface, spec.colors.accent).forEach { swatch ->
             Box(
                 modifier = Modifier
                     .size(11.dp)
@@ -208,79 +207,6 @@ fun WordDiffBlock(segments: List<DiffSegment>, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun ThemePickerDialog(
-    currentThemeId: String,
-    onSelect: (String) -> Unit,
-    onDismiss: () -> Unit
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text("Interface Design (15 Themes)", style = MaterialTheme.typography.titleLarge)
-        },
-        text = {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 420.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                items(PROMPT_THEMES, key = { it.id }) { spec ->
-                    val selected = spec.id == currentThemeId
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(MaterialTheme.shapes.medium)
-                            .clickable {
-                                onSelect(spec.id)
-                                onDismiss()
-                            }
-                            .testTag("theme_option_${spec.id}"),
-                        shape = MaterialTheme.shapes.medium,
-                        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-                        border = BorderStroke(
-                            width = if (selected) 1.5.dp else 1.dp,
-                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
-                        )
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            ThemeSwatchDots(spec)
-                            Spacer(Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = spec.name,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = spec.description,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            if (selected) {
-                                Icon(
-                                    imageVector = Icons.Default.Check,
-                                    contentDescription = "Selected theme",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Close") }
-        }
-    )
-}
-
-@Composable
 fun SaveToLibraryDialog(
     initialText: String,
     onSave: (title: String, labels: String) -> Unit,
@@ -335,175 +261,6 @@ fun SaveToLibraryDialog(
             TextButton(onClick = onDismiss) { Text("Cancel") }
         }
     )
-}
-
-@Composable
-fun HistoryDialog(
-    history: List<HistoryEntry>,
-    onLoad: (String) -> Unit,
-    onCopy: (String) -> Unit,
-    onClear: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    val formatter = remember { SimpleDateFormat("MMM d, HH:mm", Locale.getDefault()) }
-    var comparingEntry by remember { mutableStateOf<HistoryEntry?>(null) }
-    var confirmClear by remember { mutableStateOf(false) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Outlined.History, contentDescription = null, modifier = Modifier.size(20.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Prompt History", style = MaterialTheme.typography.titleLarge)
-                }
-                if (history.isNotEmpty()) {
-                    IconButton(onClick = { confirmClear = true }) {
-                        Icon(
-                            imageVector = Icons.Outlined.DeleteOutline,
-                            contentDescription = "Clear history",
-                            tint = MaterialTheme.colorScheme.error
-                        )
-                    }
-                }
-            }
-        },
-        text = {
-            if (history.isEmpty()) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(
-                        text = "No history recorded yet.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = "Credentials and PII are automatically redacted in history.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 420.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    items(history, key = { it.id }) { item ->
-                        Surface(
-                            shape = MaterialTheme.shapes.medium,
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                        ) {
-                            Column(modifier = Modifier.padding(12.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "${item.frameworkName} · ${item.engineId}",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                    Text(
-                                        text = formatter.format(Date(item.createdAt)),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                Spacer(Modifier.height(6.dp))
-                                Text(
-                                    text = item.optimized,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    maxLines = 3,
-                                    overflow = TextOverflow.Ellipsis,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Spacer(Modifier.height(8.dp))
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.End
-                                ) {
-                                    TextButton(
-                                        onClick = { comparingEntry = item },
-                                        modifier = Modifier.testTag("history_compare_button_${item.id}")
-                                    ) {
-                                        Icon(Icons.AutoMirrored.Outlined.CompareArrows, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("Compare")
-                                    }
-                                    TextButton(onClick = { onCopy(item.optimized) }) {
-                                        Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("Copy")
-                                    }
-                                    TextButton(onClick = {
-                                        onLoad(item.original)
-                                        onDismiss()
-                                    }) {
-                                        Icon(Icons.Outlined.NorthEast, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("Reuse")
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Done") }
-        }
-    )
-
-    comparingEntry?.let { entry ->
-        val origScore = remember(entry.id) { ScorerAndDiff.scorePrompt(entry.original, entry.frameworkId).score }
-        val optScore = remember(entry.id) { ScorerAndDiff.scorePrompt(entry.optimized, entry.frameworkId).score }
-        FullScreenDiffDialog(
-            originalText = entry.original,
-            optimizedText = entry.optimized,
-            subtitle = "${entry.frameworkName} · ${entry.engineId}",
-            initialMode = DiffViewMode.SIDE_BY_SIDE,
-            originalScore = origScore,
-            optimizedScore = optScore,
-            onCopyOriginal = { onCopy(entry.original) },
-            onCopyOptimized = { onCopy(entry.optimized) },
-            onDismiss = { comparingEntry = null }
-        )
-    }
-
-    if (confirmClear) {
-        AlertDialog(
-            onDismissRequest = { confirmClear = false },
-            title = { Text("Clear all prompt history?") },
-            text = { Text("This permanently deletes all ${history.size} recorded history items.") },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        confirmClear = false
-                        onClear()
-                    }
-                ) { Text("Clear") }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmClear = false }) { Text("Cancel") }
-            }
-        )
-    }
 }
 
 @Composable

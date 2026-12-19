@@ -217,7 +217,12 @@ data class ProviderSettings(
 
 @Serializable
 data class AppSettings(
-    val themeId: String = "dark",
+    val themeId: String = "ink",
+    val colorMode: String = "system",
+    val fontStyleId: String = "sans",
+    val fontScale: Float = 1.0f,
+    val compactSpacing: Boolean = false,
+    val emailEnabled: Boolean = false,
     val engineId: String = EngineType.OFFLINE.id,
     val defaultFrameworkId: String = "auto",
     val modeId: String = "auto",

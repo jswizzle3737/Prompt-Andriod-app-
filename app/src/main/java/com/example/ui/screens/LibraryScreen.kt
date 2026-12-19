@@ -70,6 +70,7 @@ import com.example.domain.SecretsGuard
 import com.example.model.LibraryEntry
 import com.example.ui.components.copyToClipboard
 import com.example.ui.theme.LocalExtendedColors
+import com.example.ui.theme.LocalSpacing
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -119,14 +120,14 @@ fun LibraryScreen(
             modifier = Modifier
                 .widthIn(max = 720.dp)
                 .fillMaxSize()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(horizontal = LocalSpacing.current.screen, vertical = LocalSpacing.current.gap),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = onSearchChange,
                 leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-                placeholder = { Text("Instant FTS search prompts, tags, {{vars}}…") },
+                placeholder = { Text("Search saved prompts") },
                 singleLine = true,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -149,7 +150,7 @@ fun LibraryScreen(
                 ) {
                     Icon(Icons.Outlined.LibraryAdd, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Starter Packs")
+                    Text("Starter prompts")
                 }
             }
 
@@ -211,7 +212,7 @@ fun LibraryScreen(
                             ) {
                                 Icon(Icons.Outlined.LibraryAdd, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Browse Starter Packs")
+                                Text("Browse starter prompts")
                             }
                         }
                     }
@@ -277,8 +278,8 @@ fun LibraryScreen(
                                                 color = ext.accentSoft
                                             ) {
                                                 Text(
-                                                    text = if (savedPartialCount > 0) "$savedPartialCount/${vars.size} vars filled"
-                                                    else "${vars.size} template var${if (vars.size == 1) "" else "s"}",
+                                                    text = if (savedPartialCount > 0) "$savedPartialCount of ${vars.size} blanks filled"
+                                                    else "${vars.size} ${if (vars.size == 1) "blank" else "blanks"} to fill",
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = ext.accentFg,
                                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
@@ -553,7 +554,7 @@ private fun TemplateFillDialog(
         },
         confirmButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                TextButton(onClick = { onLoadFilled(preview) }) { Text("Studio") }
+                TextButton(onClick = { onLoadFilled(preview) }) { Text("Optimize") }
                 Button(onClick = { onCopyFilled(preview) }) { Text("Copy") }
             }
         },

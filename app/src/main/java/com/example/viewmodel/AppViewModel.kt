@@ -27,6 +27,9 @@ import com.example.domain.SmartShareDetector
 import com.example.domain.StarterPromptPack
 import com.example.domain.StarterPromptTemplate
 import com.example.domain.TraitResult
+import com.example.ui.theme.ColorMode
+import com.example.ui.theme.findPalette
+import com.example.ui.theme.legacyThemeIsDark
 import com.example.model.AppSettings
 import com.example.model.BackupConflictStrategy
 import com.example.model.EmailStylePreset
@@ -291,7 +294,8 @@ class AppViewModel(
     fun handleIncomingShare(text: String, subject: String = "") {
         val cleaned = text.trim()
         if (cleaned.isEmpty()) return
-        val looksEmail = SmartShareDetector.looksLikeEmail(cleaned, subject)
+        // Email is opt-in (Settings → Features); while it's off every share lands in Optimize.
+        val looksEmail = settings.value.emailEnabled && SmartShareDetector.looksLikeEmail(cleaned, subject)
         _smartShareBanner.value = SmartShareBanner(
             text = cleaned,
             subject = subject.trim(),
@@ -303,11 +307,11 @@ class AppViewModel(
             } else cleaned
             updateEmailIncoming(formatted)
             _pendingNavRoute.value = ROUTE_EMAIL
-            showToast("Email detected · opened in Email Replies Studio")
+            showToast("Email detected, opened in Email")
         } else {
             updateDraft(cleaned)
             _pendingNavRoute.value = ROUTE_STUDIO
-            showToast("Loaded shared text into Optimizer Studio")
+            showToast("Shared text added to Optimize")
         }
     }
 
@@ -401,8 +405,13 @@ class AppViewModel(
         _studio.update { it.copy(statusNotice = "Recognized credentials redacted locally.") }
     }
 
+    private var clearedStudioSnapshot: StudioUiState? = null
+
+    /** Clears the draft and result; [undoClearStudio] restores them until the next clear. */
     fun clearStudio() {
         cancelStudioStream()
+        val current = _studio.value
+        if (current.draft.isNotEmpty() || current.resultText.isNotEmpty()) clearedStudioSnapshot = current
         savedStateHandle[KEY_STUDIO_DRAFT] = ""
         viewModelScope.launch { repository.saveDraft(KEY_STUDIO_DRAFT, "") }
         _studio.update {
@@ -428,6 +437,14 @@ class AppViewModel(
                 errorMessage = null
             )
         }
+    }
+
+    fun undoClearStudio() {
+        val snapshot = clearedStudioSnapshot ?: return
+        clearedStudioSnapshot = null
+        savedStateHandle[KEY_STUDIO_DRAFT] = snapshot.draft
+        viewModelScope.launch { repository.saveDraft(KEY_STUDIO_DRAFT, snapshot.draft) }
+        _studio.value = snapshot.copy(isOptimizing = false, isStreaming = false)
     }
 
     fun selectFramework(id: String) {
@@ -467,7 +484,7 @@ class AppViewModel(
                 diffStats = null,
                 sideBySideRows = emptyList(),
                 diffViewMode = DiffViewMode.FINAL,
-                statusNotice = "Accepted rewrite as your active draft."
+                statusNotice = "Moved into your prompt so you can keep editing."
             )
         }
         showToast("Accepted rewrite into draft")
@@ -534,7 +551,7 @@ class AppViewModel(
 
     fun loadTextIntoStudio(text: String) {
         updateDraft(text)
-        showToast("Loaded into Optimizer Studio")
+        showToast("Added to Optimize")
     }
 
     fun cancelStudioStream() {
@@ -621,7 +638,7 @@ class AppViewModel(
                     canFallbackOffline = false,
                     pendingFallbackQuickActionId = quickActionId,
                     statusNotice = if (!currentSettings.maskPiiBeforeSending) {
-                        "Warning: PII masking is OFF for this live request."
+                        "Privacy filter is off for this request."
                     } else null
                 )
             }
@@ -1064,7 +1081,7 @@ class AppViewModel(
                     canFallbackOffline = false,
                     pendingFallbackTask = task,
                     statusNotice = if (!currentSettings.maskPiiBeforeSending) {
-                        "Warning: PII masking is OFF for this live email request."
+                        "Privacy filter is off for this request."
                     } else "Streaming via ${engine.label}…"
                 )
             }
@@ -1096,7 +1113,7 @@ class AppViewModel(
                                     lastMaskedPii = event.maskedPii,
                                     canFallbackOffline = false,
                                     statusNotice = "Generated via ${engine.label} (${preset.name} style)" +
-                                        if (event.maskedPii) " · PII masked & restored" else ""
+                                        if (event.maskedPii) " · personal details hidden and restored" else ""
                                 )
                             }
                         }
@@ -1163,7 +1180,38 @@ class AppViewModel(
 
     // --- Settings, Hardware Key Vault & SAF Backup ---
     fun setTheme(themeId: String) {
-        viewModelScope.launch { repository.updateSettings { it.copy(themeId = themeId) } }
+        viewModelScope.launch {
+            repository.updateSettings { s ->
+                // A pre-v6 theme carried its own light/dark; keep that look when the user first picks a new palette.
+                val legacyDark = legacyThemeIsDark(s.themeId)
+                val mode = if (legacyDark != null && s.colorMode == ColorMode.SYSTEM.id) {
+                    if (legacyDark) ColorMode.DARK.id else ColorMode.LIGHT.id
+                } else s.colorMode
+                s.copy(themeId = themeId, colorMode = mode)
+            }
+        }
+    }
+
+    fun setColorMode(modeId: String) {
+        viewModelScope.launch {
+            repository.updateSettings { it.copy(colorMode = modeId, themeId = findPalette(it.themeId).id) }
+        }
+    }
+
+    fun setFontStyle(styleId: String) {
+        viewModelScope.launch { repository.updateSettings { it.copy(fontStyleId = styleId) } }
+    }
+
+    fun setFontScale(scale: Float) {
+        viewModelScope.launch { repository.updateSettings { it.copy(fontScale = scale) } }
+    }
+
+    fun setCompactSpacing(enabled: Boolean) {
+        viewModelScope.launch { repository.updateSettings { it.copy(compactSpacing = enabled) } }
+    }
+
+    fun setEmailEnabled(enabled: Boolean) {
+        viewModelScope.launch { repository.updateSettings { it.copy(emailEnabled = enabled) } }
     }
 
     fun setEngine(engine: EngineType) {
@@ -1190,7 +1238,7 @@ class AppViewModel(
     }
 
     fun openRouteFromShortcut(route: String) {
-        _pendingNavRoute.value = route
+        _pendingNavRoute.value = if (route == ROUTE_EMAIL && !settings.value.emailEnabled) ROUTE_STUDIO else route
     }
 
     fun appendDictatedStudioDraft(spoken: String) {
@@ -1481,7 +1529,7 @@ class AppViewModel(
         viewModelScope.launch {
             repository.updateSettings { it.copy(provider = provider) }
             repository.saveApiKeys(keys)
-            showToast("Saved provider settings & encrypted keys in Android Keystore")
+            showToast("Saved. Keys are encrypted on this phone.")
         }
     }
 
@@ -1512,7 +1560,7 @@ class AppViewModel(
     fun resetDefaultFrameworks() {
         viewModelScope.launch {
             repository.resetFrameworks()
-            showToast("Default frameworks restored")
+            showToast("Default structures restored")
         }
     }
 

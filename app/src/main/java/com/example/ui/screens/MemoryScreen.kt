@@ -64,6 +64,7 @@ import com.example.model.MemoryEntry
 import com.example.model.MemoryProject
 import com.example.ui.components.SecureWindowEffect
 import com.example.ui.theme.LocalExtendedColors
+import com.example.ui.theme.LocalSpacing
 
 private val MEMORY_TYPES = listOf(
     "Note", "Instruction", "Preference", "Decision", "Task",
@@ -113,7 +114,7 @@ fun MemoryScreen(
             modifier = Modifier
                 .widthIn(max = 720.dp)
                 .fillMaxSize()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(horizontal = LocalSpacing.current.screen, vertical = LocalSpacing.current.gap),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
@@ -125,7 +126,7 @@ fun MemoryScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text("Project Memory", style = MaterialTheme.typography.titleMedium)
+                    Text("Projects", style = MaterialTheme.typography.titleMedium)
                     if (secureScreenEnabled) {
                         Surface(
                             shape = RoundedCornerShape(999.dp),
@@ -215,7 +216,7 @@ fun MemoryScreen(
                         value = searchQuery,
                         onValueChange = onSearchChange,
                         leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-                        placeholder = { Text("Instant FTS search project notes…") },
+                        placeholder = { Text("Search notes") },
                         singleLine = true,
                         modifier = Modifier
                             .weight(1f)
@@ -240,7 +241,7 @@ fun MemoryScreen(
                     color = ext.accentSoft
                 ) {
                     Text(
-                        text = "New entries start Private. Unlock an entry to attach it as context in Studio (${attachedMemoryIds.size}/3 attached).",
+                        text = "New notes start private. Unlock a note to add it to prompts (${attachedMemoryIds.size} of 3 added).",
                         style = MaterialTheme.typography.bodySmall,
                         color = ext.accentFg,
                         modifier = Modifier.padding(10.dp)
@@ -342,7 +343,7 @@ fun MemoryScreen(
                                             TextButton(onClick = { onToggleAttach(entry.id) }) {
                                                 Icon(Icons.Default.AttachFile, contentDescription = null, modifier = Modifier.size(16.dp))
                                                 Spacer(Modifier.width(4.dp))
-                                                Text(if (isAttached) "Attached to Studio" else "Attach to Studio")
+                                                Text(if (isAttached) "Added to prompt" else "Add to prompt")
                                             }
                                         }
 
@@ -436,7 +437,7 @@ fun MemoryScreen(
 
         AlertDialog(
             onDismissRequest = { if (!isSubmitting) showNewMemoryDialog = false },
-            title = { Text("Add Project Memory") },
+            title = { Text("New note") },
             text = {
                 Column(
                     modifier = Modifier.verticalScroll(rememberScrollState()),

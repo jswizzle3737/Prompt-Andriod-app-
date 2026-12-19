@@ -73,6 +73,7 @@ import com.example.ui.components.VoiceDictationButton
 import com.example.ui.components.copyToClipboard
 import com.example.ui.components.sharePlainText
 import com.example.ui.theme.LocalExtendedColors
+import com.example.ui.theme.LocalSpacing
 import com.example.viewmodel.EmailStudioUiState
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -121,7 +122,7 @@ fun EmailScreen(
                 .widthIn(max = 720.dp)
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(horizontal = LocalSpacing.current.screen, vertical = LocalSpacing.current.gap),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // Smart Share Routing Banner (One-tap switch back to Optimizer Studio)
@@ -148,7 +149,7 @@ fun EmailScreen(
                         TextButton(
                             onClick = onSwitchShareToStudio,
                             modifier = Modifier.testTag("smart_share_to_studio_button")
-                        ) { Text("Studio") }
+                        ) { Text("Optimize") }
                         IconButton(onClick = onDismissShareBanner) {
                             Icon(Icons.Outlined.Clear, contentDescription = "Dismiss share notice", modifier = Modifier.size(18.dp))
                         }
@@ -169,10 +170,10 @@ fun EmailScreen(
                             .padding(12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Outlined.WarningAmber, contentDescription = "PII redaction disabled warning", tint = ext.warning, modifier = Modifier.size(20.dp))
+                        Icon(Icons.Outlined.WarningAmber, contentDescription = "Privacy filter off", tint = ext.warning, modifier = Modifier.size(20.dp))
                         Spacer(Modifier.width(10.dp))
                         Text(
-                            text = "PII redaction is OFF. Raw email addresses and thread text will be sent to ${activeEngine.label}.",
+                            text = "Privacy filter is off. Email addresses and the thread are sent to ${activeEngine.label} as typed.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurface
                         )

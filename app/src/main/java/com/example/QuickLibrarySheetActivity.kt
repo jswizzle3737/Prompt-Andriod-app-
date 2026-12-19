@@ -114,7 +114,7 @@ class QuickLibrarySheetActivity : ComponentActivity() {
                 }
             }
 
-            PromptOptimizerTheme(themeId = settings.themeId) {
+            PromptOptimizerTheme(settings = settings) {
                 QuickLibrarySheetContent(
                     query = query,
                     results = results,
@@ -271,7 +271,7 @@ private fun QuickLibrarySheetContent(
                         value = query,
                         onValueChange = onQueryChange,
                         leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-                        placeholder = { Text("Instant FTS search prompts & tags…") },
+                        placeholder = { Text("Search saved prompts") },
                         singleLine = true,
                         modifier = Modifier
                             .fillMaxWidth()

@@ -6,6 +6,17 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Tab
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import com.example.model.HistoryEntry
+import com.example.ui.screens.HistoryList
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -20,14 +31,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.Email
-import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Bookmarks
 import androidx.compose.material.icons.outlined.Email
-import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.Insights
-import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -72,12 +79,9 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.data.PromptRepository
 import com.example.model.EngineType
-import com.example.ui.components.HistoryDialog
 import com.example.ui.components.OnboardingGuideDialog
 import com.example.ui.components.PromptAnalyticsDialog
 import com.example.ui.components.StarterPacksDialog
-import com.example.ui.components.ThemePickerDialog
-import com.example.ui.components.ThemeSwatchDots
 import com.example.ui.components.copyToClipboard
 import com.example.ui.screens.EmailScreen
 import com.example.ui.screens.LibraryScreen
@@ -86,7 +90,6 @@ import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.StudioScreen
 import com.example.ui.theme.LocalExtendedColors
 import com.example.ui.theme.PromptOptimizerTheme
-import com.example.ui.theme.findPromptTheme
 import com.example.viewmodel.AppViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.Serializable
@@ -105,13 +108,14 @@ private data class NavTab(
     val testTag: String
 )
 
-private val NAV_TABS = listOf(
-    NavTab(StudioRoute, R.string.nav_studio, Icons.Filled.AutoAwesome, Icons.Outlined.AutoAwesome, "nav_studio"),
-    NavTab(LibraryRoute, R.string.nav_library, Icons.Filled.Bookmarks, Icons.Outlined.Bookmarks, "nav_library"),
-    NavTab(MemoryRoute, R.string.nav_memory, Icons.Filled.Memory, Icons.Outlined.Memory, "nav_memory"),
-    NavTab(EmailRoute, R.string.nav_email, Icons.Filled.Email, Icons.Outlined.Email, "nav_email"),
-    NavTab(SettingsRoute, R.string.nav_settings, Icons.Filled.Settings, Icons.Outlined.Settings, "nav_settings")
-)
+private val STUDIO_TAB = NavTab(StudioRoute, R.string.nav_optimize, Icons.Filled.AutoAwesome, Icons.Outlined.AutoAwesome, "nav_studio")
+private val LIBRARY_TAB = NavTab(LibraryRoute, R.string.nav_library, Icons.Filled.Bookmarks, Icons.Outlined.Bookmarks, "nav_library")
+private val EMAIL_TAB = NavTab(EmailRoute, R.string.nav_email, Icons.Filled.Email, Icons.Outlined.Email, "nav_email")
+private val SETTINGS_TAB = NavTab(SettingsRoute, R.string.nav_settings, Icons.Filled.Settings, Icons.Outlined.Settings, "nav_settings")
+
+/** Email only gets a tab once it's switched on in Settings → Features. Memory lives inside Settings. */
+private fun navTabs(emailEnabled: Boolean): List<NavTab> =
+    listOfNotNull(STUDIO_TAB, LIBRARY_TAB, EMAIL_TAB.takeIf { emailEnabled }, SETTINGS_TAB)
 
 private data class IncomingSharePayload(
     val text: String,
@@ -215,8 +219,6 @@ private fun PromptOptimizerShell(
     val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
     val analytics by viewModel.analytics.collectAsStateWithLifecycle()
 
-    var showThemePicker by remember { mutableStateOf(false) }
-    var showHistory by remember { mutableStateOf(false) }
     var showStarterPacks by remember { mutableStateOf(false) }
     var showAnalytics by remember { mutableStateOf(false) }
     var showOnboarding by remember { mutableStateOf(false) }
@@ -269,10 +271,29 @@ private fun PromptOptimizerShell(
 
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = navBackStackEntry?.destination
-    val activeThemeSpec = findPromptTheme(settings.themeId)
     val activeEngine = EngineType.fromId(settings.engineId)
+    val tabs = navTabs(settings.emailEnabled)
+    val onMemoryScreen = currentDestination?.hasRoute(MemoryRoute::class) == true
+    val currentTab = tabs.find { currentDestination?.hasRoute(it.route::class) == true }
+    val scope = rememberCoroutineScope()
+    val clearedMessage = stringResource(R.string.cleared_prompt)
+    val undoLabel = stringResource(R.string.action_undo)
 
-    PromptOptimizerTheme(themeId = settings.themeId) {
+    fun clearStudioWithUndo() {
+        viewModel.clearStudio()
+        scope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            val result = snackbarHostState.showSnackbar(clearedMessage, actionLabel = undoLabel, duration = SnackbarDuration.Short)
+            if (result == SnackbarResult.ActionPerformed) viewModel.undoClearStudio()
+        }
+    }
+
+    // Turning Email off while looking at it would leave a screen with no tab.
+    LaunchedEffect(settings.emailEnabled, currentDestination) {
+        if (!settings.emailEnabled && currentDestination?.hasRoute(EmailRoute::class) == true) navigateToTab(StudioRoute)
+    }
+
+    PromptOptimizerTheme(settings = settings) {
         val ext = LocalExtendedColors.current
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useNavRail = maxWidth >= 600.dp
@@ -284,59 +305,45 @@ private fun PromptOptimizerShell(
             topBar = {
                 TopAppBar(
                     colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.surface,
+                        containerColor = MaterialTheme.colorScheme.background,
                         titleContentColor = MaterialTheme.colorScheme.onSurface
                     ),
-                    title = {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                text = stringResource(R.string.app_name),
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = ext.accentSoft,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
-                            ) {
-                                Text(
-                                    text = activeEngine.label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = ext.accentFg,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                )
+                    navigationIcon = {
+                        if (onMemoryScreen) {
+                            IconButton(onClick = { navController.popBackStack() }, modifier = Modifier.testTag("topbar_back_button")) {
+                                Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back")
                             }
                         }
                     },
+                    title = {
+                        Text(
+                            text = when {
+                                onMemoryScreen -> stringResource(R.string.nav_memory)
+                                currentTab == null || currentTab == STUDIO_TAB -> stringResource(R.string.app_name)
+                                else -> stringResource(currentTab.labelRes)
+                            },
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                    },
                     actions = {
-                        IconButton(
-                            onClick = { showAnalytics = true },
-                            modifier = Modifier.testTag("topbar_insights_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Insights,
-                                contentDescription = stringResource(R.string.cd_insights),
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-                        IconButton(
-                            onClick = { showHistory = true },
-                            modifier = Modifier.testTag("topbar_history_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.History,
-                                contentDescription = stringResource(R.string.cd_history),
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-                        IconButton(
-                            onClick = { showThemePicker = true },
-                            modifier = Modifier.testTag("topbar_theme_button")
-                        ) {
-                            ThemeSwatchDots(activeThemeSpec)
+                        // The active AI engine, one tap from changing it.
+                        if (currentTab == STUDIO_TAB || currentTab == EMAIL_TAB) {
+                            Surface(
+                                onClick = { navigateToTab(SettingsRoute) },
+                                shape = RoundedCornerShape(999.dp),
+                                color = ext.accentSoft,
+                                modifier = Modifier
+                                    .padding(end = 12.dp)
+                                    .testTag("topbar_engine_chip")
+                            ) {
+                                Text(
+                                    text = activeEngine.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = ext.accentFg,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                )
+                            }
                         }
                     }
                 )
@@ -344,8 +351,9 @@ private fun PromptOptimizerShell(
             bottomBar = {
                 if (!useNavRail) {
                     NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                        NAV_TABS.forEach { tab ->
-                            val selected = currentDestination?.hasRoute(tab.route::class) == true
+                        tabs.forEach { tab ->
+                            val selected = currentDestination?.hasRoute(tab.route::class) == true ||
+                                (tab == SETTINGS_TAB && onMemoryScreen)
                             NavigationBarItem(
                                 selected = selected,
                                 onClick = { navigateToTab(tab.route) },
@@ -370,8 +378,9 @@ private fun PromptOptimizerShell(
             ) {
                 if (useNavRail) {
                     NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
-                        NAV_TABS.forEach { tab ->
-                            val selected = currentDestination?.hasRoute(tab.route::class) == true
+                        tabs.forEach { tab ->
+                            val selected = currentDestination?.hasRoute(tab.route::class) == true ||
+                                (tab == SETTINGS_TAB && onMemoryScreen)
                             NavigationRailItem(
                                 selected = selected,
                                 onClick = { navigateToTab(tab.route) },
@@ -404,7 +413,7 @@ private fun PromptOptimizerShell(
                                 smartShareBanner = smartShareBanner,
                                 onDraftChange = viewModel::updateDraft,
                                 onRedactSecrets = viewModel::redactDraftSecrets,
-                                onClear = viewModel::clearStudio,
+                                onClear = ::clearStudioWithUndo,
                                 onSelectFramework = viewModel::selectFramework,
                                 onSelectMode = viewModel::selectMode,
                                 onSelectIntensity = viewModel::selectIntensity,
@@ -436,27 +445,40 @@ private fun PromptOptimizerShell(
                             )
                         }
                         composable<LibraryRoute> {
-                            LibraryScreen(
-                                allEntries = allLibrary,
-                                filteredEntries = filteredLibrary,
-                                searchQuery = libraryQuery,
-                                activeLabel = libraryLabel,
-                                templateVarDrafts = templateVarDrafts,
-                                onSearchChange = viewModel::updateLibrarySearch,
-                                onLabelFilterChange = viewModel::updateLibraryLabelFilter,
-                                onUpdateTemplateVar = viewModel::updateTemplateVariable,
-                                onClearTemplateVars = viewModel::clearTemplateVariables,
-                                onAddPrompt = viewModel::addLibraryPrompt,
-                                onUpdatePrompt = viewModel::updateLibraryPrompt,
-                                onToggleFavorite = viewModel::toggleFavorite,
-                                onDeletePrompt = viewModel::deleteLibraryPrompt,
-                                onLoadInStudio = { text ->
+                            LibraryHub(
+                                history = history,
+                                onReuseHistory = { text ->
                                     viewModel.loadTextIntoStudio(text)
                                     navigateToTab(StudioRoute)
                                 },
-                                onOpenStarterPacks = { showStarterPacks = true },
-                                onToast = viewModel::showToast
-                            )
+                                onCopyHistory = { text ->
+                                    copyToClipboard(context, "History Prompt", text, isSensitive = true)
+                                    viewModel.showToast("Copied")
+                                },
+                                onClearHistory = viewModel::clearHistory
+                            ) {
+                                LibraryScreen(
+                                    allEntries = allLibrary,
+                                    filteredEntries = filteredLibrary,
+                                    searchQuery = libraryQuery,
+                                    activeLabel = libraryLabel,
+                                    templateVarDrafts = templateVarDrafts,
+                                    onSearchChange = viewModel::updateLibrarySearch,
+                                    onLabelFilterChange = viewModel::updateLibraryLabelFilter,
+                                    onUpdateTemplateVar = viewModel::updateTemplateVariable,
+                                    onClearTemplateVars = viewModel::clearTemplateVariables,
+                                    onAddPrompt = viewModel::addLibraryPrompt,
+                                    onUpdatePrompt = viewModel::updateLibraryPrompt,
+                                    onToggleFavorite = viewModel::toggleFavorite,
+                                    onDeletePrompt = viewModel::deleteLibraryPrompt,
+                                    onLoadInStudio = { text ->
+                                        viewModel.loadTextIntoStudio(text)
+                                        navigateToTab(StudioRoute)
+                                    },
+                                    onOpenStarterPacks = { showStarterPacks = true },
+                                    onToast = viewModel::showToast
+                                )
+                            }
                         }
                         composable<MemoryRoute> {
                             MemoryScreen(
@@ -505,7 +527,16 @@ private fun PromptOptimizerShell(
                                 apiKeys = apiKeys,
                                 frameworks = frameworks,
                                 connectionTestStatus = connectionTestStatus,
+                                memoryProjectCount = projects.size,
+                                memoryNoteCount = allMemories.size,
                                 onSelectTheme = viewModel::setTheme,
+                                onSelectColorMode = viewModel::setColorMode,
+                                onSelectFontStyle = viewModel::setFontStyle,
+                                onSelectFontScale = viewModel::setFontScale,
+                                onToggleCompactSpacing = viewModel::setCompactSpacing,
+                                onToggleEmail = viewModel::setEmailEnabled,
+                                onOpenMemory = { navController.navigate(MemoryRoute) { launchSingleTop = true } },
+                                onOpenStarterPacks = { showStarterPacks = true },
                                 onSelectEngine = viewModel::setEngine,
                                 onSaveProviderAndKeys = viewModel::saveProviderAndKeys,
                                 onTestConnection = viewModel::testProviderConnection,
@@ -528,30 +559,6 @@ private fun PromptOptimizerShell(
                 }
             }
         }
-    }
-
-    if (showThemePicker) {
-        ThemePickerDialog(
-            currentThemeId = settings.themeId,
-            onSelect = viewModel::setTheme,
-            onDismiss = { showThemePicker = false }
-        )
-    }
-
-    if (showHistory) {
-        HistoryDialog(
-            history = history,
-            onLoad = { text ->
-                viewModel.loadTextIntoStudio(text)
-                navigateToTab(StudioRoute)
-            },
-            onCopy = { text ->
-                copyToClipboard(context, "History Prompt", text, isSensitive = true)
-                viewModel.showToast("Copied from history")
-            },
-            onClear = viewModel::clearHistory,
-            onDismiss = { showHistory = false }
-        )
     }
 
     if (showStarterPacks) {
@@ -586,5 +593,33 @@ private fun PromptOptimizerShell(
             }
         )
     }
+    }
+}
+
+/** Library = saved prompts plus the history of everything optimized. */
+@Composable
+private fun LibraryHub(
+    history: List<HistoryEntry>,
+    onReuseHistory: (String) -> Unit,
+    onCopyHistory: (String) -> Unit,
+    onClearHistory: () -> Unit,
+    savedContent: @Composable () -> Unit
+) {
+    var tabIndex by rememberSaveable { mutableStateOf(0) }
+    Column(modifier = Modifier.fillMaxSize()) {
+        PrimaryTabRow(selectedTabIndex = tabIndex, containerColor = MaterialTheme.colorScheme.background) {
+            listOf("Saved", "History").forEachIndexed { idx, label ->
+                Tab(
+                    selected = tabIndex == idx,
+                    onClick = { tabIndex = idx },
+                    text = { Text(label, style = MaterialTheme.typography.labelLarge) },
+                    modifier = Modifier.testTag("library_tab_${label.lowercase()}")
+                )
+            }
+        }
+        Box(modifier = Modifier.weight(1f)) {
+            if (tabIndex == 0) savedContent()
+            else HistoryList(history = history, onReuse = onReuseHistory, onCopy = onCopyHistory, onClear = onClearHistory)
+        }
     }
 }
