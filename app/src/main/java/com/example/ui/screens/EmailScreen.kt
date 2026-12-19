@@ -98,6 +98,7 @@ fun EmailScreen(
     onToast: (String) -> Unit
 ) {
     val context = LocalContext.current
+    val voiceUnavailable = stringResource(R.string.voice_unavailable)
     val haptic = LocalHapticFeedback.current
     val ext = LocalExtendedColors.current
     val activeEngine = EngineType.fromId(settings.engineId)
@@ -282,7 +283,7 @@ fun EmailScreen(
                         Text("Reply Notes or Compose Brief", style = MaterialTheme.typography.titleSmall)
                         VoiceDictationButton(
                             onTextResult = onAppendVoiceNotes,
-                            onUnavailable = { onToast(context.getString(R.string.voice_unavailable)) },
+                            onUnavailable = { onToast(voiceUnavailable) },
                             testTag = "email_voice_dictate_button"
                         )
                     }

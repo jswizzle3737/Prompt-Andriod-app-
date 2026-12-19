@@ -1,5 +1,6 @@
 package com.example
 
+import com.example.model.withRetiredModelsReplaced
 import com.example.data.BackupManager
 import com.example.data.db.PromptDatabase
 import com.example.domain.DiffOp
@@ -197,9 +198,17 @@ class CoreDomainUnitTest {
     }
 
     @Test
-    fun providerSettings_defaultsToStableClaudeModel() {
-        val settings = com.example.model.ProviderSettings()
-        assertEquals("claude-3-5-sonnet-20241022", settings.anthropicModel)
+    fun providerSettings_retiredModelsAreReplacedWithCurrentDefaults() {
+        val defaults = com.example.model.ProviderSettings()
+        assertEquals(defaults, defaults.withRetiredModelsReplaced())
+        val old = defaults.copy(
+            anthropicModel = "claude-3-5-sonnet-20241022",
+            openAiModel = "gpt-4o-mini",
+            geminiModel = "gemini-2.5-flash"
+        )
+        assertEquals(defaults, old.withRetiredModelsReplaced())
+        val custom = defaults.copy(openAiModel = "my-custom-model")
+        assertEquals("my-custom-model", custom.withRetiredModelsReplaced().openAiModel)
     }
 
     @Test

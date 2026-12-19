@@ -266,7 +266,7 @@ interface DraftDao {
         DraftSnapshotEntity::class
     ],
     version = 1,
-    exportSchema = false
+    exportSchema = true
 )
 abstract class PromptDatabase : RoomDatabase() {
     abstract fun libraryDao(): LibraryDao
@@ -286,7 +286,9 @@ abstract class PromptDatabase : RoomDatabase() {
                     context.applicationContext,
                     PromptDatabase::class.java,
                     "prompt_optimizer_v1.db"
-                ).fallbackToDestructiveMigration(dropAllTables = true)
+                )
+                    // Upgrades need a real Migration so user data is never wiped; only downgrades reset.
+                    .fallbackToDestructiveMigrationOnDowngrade(dropAllTables = true)
                     .build()
                     .also { INSTANCE = it }
             }

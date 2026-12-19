@@ -35,11 +35,11 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Cancel
 import androidx.compose.material.icons.outlined.Clear
-import androidx.compose.material.icons.outlined.CompareArrows
+import androidx.compose.material.icons.automirrored.outlined.CompareArrows
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.ExpandMore
-import androidx.compose.material.icons.outlined.HelpOutline
+import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.OfflineBolt
@@ -47,7 +47,7 @@ import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Tune
-import androidx.compose.material.icons.outlined.Undo
+import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -161,6 +161,7 @@ fun StudioScreen(
     onToast: (String) -> Unit
 ) {
     val context = LocalContext.current
+    val voiceUnavailable = stringResource(R.string.voice_unavailable)
     val haptic = LocalHapticFeedback.current
     val ext = LocalExtendedColors.current
     val activeEngine = EngineType.fromId(settings.engineId)
@@ -377,7 +378,7 @@ fun StudioScreen(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             VoiceDictationButton(
                                 onTextResult = onAppendVoiceText,
-                                onUnavailable = { onToast(context.getString(R.string.voice_unavailable)) },
+                                onUnavailable = { onToast(voiceUnavailable) },
                                 testTag = "studio_voice_button"
                             )
                             if (state.draft.isNotEmpty() || state.resultText.isNotEmpty()) {
@@ -506,7 +507,7 @@ fun StudioScreen(
                             if (state.isLoadingClarify) {
                                 CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
                             } else {
-                                Icon(Icons.Outlined.HelpOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Icon(Icons.AutoMirrored.Outlined.HelpOutline, contentDescription = null, modifier = Modifier.size(16.dp))
                             }
                         },
                         label = {
@@ -1049,7 +1050,7 @@ fun StudioScreen(
                                         modifier = Modifier.testTag("revert_rewrite_button")
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Outlined.Undo,
+                                            imageVector = Icons.AutoMirrored.Outlined.Undo,
                                             contentDescription = "Revert to original draft",
                                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                             modifier = Modifier.size(20.dp)
@@ -1108,7 +1109,7 @@ fun StudioScreen(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Outlined.CompareArrows,
+                                            imageVector = Icons.AutoMirrored.Outlined.CompareArrows,
                                             contentDescription = null,
                                             tint = MaterialTheme.colorScheme.primary,
                                             modifier = Modifier.size(16.dp)

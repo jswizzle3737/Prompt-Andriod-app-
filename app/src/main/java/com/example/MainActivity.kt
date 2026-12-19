@@ -49,7 +49,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -89,7 +88,6 @@ import com.example.ui.theme.LocalExtendedColors
 import com.example.ui.theme.PromptOptimizerTheme
 import com.example.ui.theme.findPromptTheme
 import com.example.viewmodel.AppViewModel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.Serializable
 
@@ -222,17 +220,10 @@ private fun PromptOptimizerShell(
     var showStarterPacks by remember { mutableStateOf(false) }
     var showAnalytics by remember { mutableStateOf(false) }
     var showOnboarding by remember { mutableStateOf(false) }
-    var checkedInitialOnboarding by remember { mutableStateOf(false) }
-    val latestSettings by rememberUpdatedState(settings)
 
+    // Read persisted settings, not the StateFlow's placeholder default, so returning users never see it again.
     LaunchedEffect(Unit) {
-        if (!checkedInitialOnboarding) {
-            delay(450L)
-            checkedInitialOnboarding = true
-            if (!latestSettings.hasCompletedOnboarding) {
-                showOnboarding = true
-            }
-        }
+        if (viewModel.needsOnboarding()) showOnboarding = true
     }
 
     fun navigateToTab(route: Any) {

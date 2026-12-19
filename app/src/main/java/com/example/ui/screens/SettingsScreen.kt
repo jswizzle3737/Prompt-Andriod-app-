@@ -31,7 +31,7 @@ import androidx.compose.material.icons.outlined.Clear
 import androidx.compose.material.icons.outlined.CloudQueue
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.HelpOutline
+import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Palette
@@ -58,6 +58,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.foundation.text.input.TextObfuscationMode
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import androidx.compose.material3.OutlinedSecureTextField
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -70,8 +77,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.data.ImportSummary
 import com.example.model.AppSettings
@@ -132,11 +137,6 @@ fun SettingsScreen(
     var pendingImportRaw by remember { mutableStateOf<String?>(null) }
     var pendingImportEncrypted by remember { mutableStateOf(false) }
 
-    var showFreeLlmKey by remember { mutableStateOf(false) }
-    var showGeminiKey by remember { mutableStateOf(false) }
-    var showOpenAiKey by remember { mutableStateOf(false) }
-    var showAnthropicKey by remember { mutableStateOf(false) }
-    var showOpenRouterKey by remember { mutableStateOf(false) }
 
     LaunchedEffect(settings.provider) { providerDraft = settings.provider }
     LaunchedEffect(apiKeys) { keysDraft = apiKeys }
@@ -249,7 +249,7 @@ fun SettingsScreen(
                                 .weight(1f)
                                 .testTag("settings_open_onboarding_button")
                         ) {
-                            Icon(Icons.Outlined.HelpOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(Icons.AutoMirrored.Outlined.HelpOutline, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("Shortcut Guide")
                         }
@@ -398,29 +398,10 @@ fun SettingsScreen(
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth()
                             )
-                            OutlinedTextField(
+                            SecretField(
                                 value = keysDraft.freeLlmApiKey,
-                                onValueChange = { keysDraft = keysDraft.copy(freeLlmApiKey = it) },
-                                label = { Text("Unified API Key (Optional for local)") },
-                                visualTransformation = if (showFreeLlmKey) VisualTransformation.None else PasswordVisualTransformation(),
-                                trailingIcon = {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        if (keysDraft.freeLlmApiKey.isNotEmpty()) {
-                                            IconButton(onClick = { keysDraft = keysDraft.copy(freeLlmApiKey = "") }) {
-                                                Icon(Icons.Outlined.Clear, contentDescription = "Clear key", modifier = Modifier.size(18.dp))
-                                            }
-                                        }
-                                        IconButton(onClick = { showFreeLlmKey = !showFreeLlmKey }) {
-                                            Icon(
-                                                if (showFreeLlmKey) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                                                contentDescription = if (showFreeLlmKey) "Hide key" else "Show key",
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        }
-                                    }
-                                },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
+                                label = "Unified API Key (Optional for local)",
+                                onValueChange = { keysDraft = keysDraft.copy(freeLlmApiKey = it) }
                             )
                             OutlinedTextField(
                                 value = providerDraft.freeLlmApiModel,
@@ -431,29 +412,10 @@ fun SettingsScreen(
                             )
                         }
                         EngineType.GEMINI -> {
-                            OutlinedTextField(
+                            SecretField(
                                 value = keysDraft.geminiApiKey,
-                                onValueChange = { keysDraft = keysDraft.copy(geminiApiKey = it) },
-                                label = { Text("Gemini API Key (Keystore Encrypted)") },
-                                visualTransformation = if (showGeminiKey) VisualTransformation.None else PasswordVisualTransformation(),
-                                trailingIcon = {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        if (keysDraft.geminiApiKey.isNotEmpty()) {
-                                            IconButton(onClick = { keysDraft = keysDraft.copy(geminiApiKey = "") }) {
-                                                Icon(Icons.Outlined.Clear, contentDescription = "Clear key", modifier = Modifier.size(18.dp))
-                                            }
-                                        }
-                                        IconButton(onClick = { showGeminiKey = !showGeminiKey }) {
-                                            Icon(
-                                                if (showGeminiKey) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                                                contentDescription = if (showGeminiKey) "Hide key" else "Show key",
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        }
-                                    }
-                                },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
+                                label = "Gemini API Key (Keystore Encrypted)",
+                                onValueChange = { keysDraft = keysDraft.copy(geminiApiKey = it) }
                             )
                             OutlinedTextField(
                                 value = providerDraft.geminiModel,
@@ -464,29 +426,10 @@ fun SettingsScreen(
                             )
                         }
                         EngineType.OPENAI -> {
-                            OutlinedTextField(
+                            SecretField(
                                 value = keysDraft.openAiApiKey,
-                                onValueChange = { keysDraft = keysDraft.copy(openAiApiKey = it) },
-                                label = { Text("OpenAI API Key (Keystore Encrypted)") },
-                                visualTransformation = if (showOpenAiKey) VisualTransformation.None else PasswordVisualTransformation(),
-                                trailingIcon = {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        if (keysDraft.openAiApiKey.isNotEmpty()) {
-                                            IconButton(onClick = { keysDraft = keysDraft.copy(openAiApiKey = "") }) {
-                                                Icon(Icons.Outlined.Clear, contentDescription = "Clear key", modifier = Modifier.size(18.dp))
-                                            }
-                                        }
-                                        IconButton(onClick = { showOpenAiKey = !showOpenAiKey }) {
-                                            Icon(
-                                                if (showOpenAiKey) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                                                contentDescription = if (showOpenAiKey) "Hide key" else "Show key",
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        }
-                                    }
-                                },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
+                                label = "OpenAI API Key (Keystore Encrypted)",
+                                onValueChange = { keysDraft = keysDraft.copy(openAiApiKey = it) }
                             )
                             OutlinedTextField(
                                 value = providerDraft.openAiModel,
@@ -497,29 +440,10 @@ fun SettingsScreen(
                             )
                         }
                         EngineType.ANTHROPIC -> {
-                            OutlinedTextField(
+                            SecretField(
                                 value = keysDraft.anthropicApiKey,
-                                onValueChange = { keysDraft = keysDraft.copy(anthropicApiKey = it) },
-                                label = { Text("Anthropic API Key (Keystore Encrypted)") },
-                                visualTransformation = if (showAnthropicKey) VisualTransformation.None else PasswordVisualTransformation(),
-                                trailingIcon = {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        if (keysDraft.anthropicApiKey.isNotEmpty()) {
-                                            IconButton(onClick = { keysDraft = keysDraft.copy(anthropicApiKey = "") }) {
-                                                Icon(Icons.Outlined.Clear, contentDescription = "Clear key", modifier = Modifier.size(18.dp))
-                                            }
-                                        }
-                                        IconButton(onClick = { showAnthropicKey = !showAnthropicKey }) {
-                                            Icon(
-                                                if (showAnthropicKey) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                                                contentDescription = if (showAnthropicKey) "Hide key" else "Show key",
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        }
-                                    }
-                                },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
+                                label = "Anthropic API Key (Keystore Encrypted)",
+                                onValueChange = { keysDraft = keysDraft.copy(anthropicApiKey = it) }
                             )
                             OutlinedTextField(
                                 value = providerDraft.anthropicModel,
@@ -530,29 +454,10 @@ fun SettingsScreen(
                             )
                         }
                         EngineType.OPENROUTER -> {
-                            OutlinedTextField(
+                            SecretField(
                                 value = keysDraft.openRouterApiKey,
-                                onValueChange = { keysDraft = keysDraft.copy(openRouterApiKey = it) },
-                                label = { Text("OpenRouter API Key (Keystore Encrypted)") },
-                                visualTransformation = if (showOpenRouterKey) VisualTransformation.None else PasswordVisualTransformation(),
-                                trailingIcon = {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        if (keysDraft.openRouterApiKey.isNotEmpty()) {
-                                            IconButton(onClick = { keysDraft = keysDraft.copy(openRouterApiKey = "") }) {
-                                                Icon(Icons.Outlined.Clear, contentDescription = "Clear key", modifier = Modifier.size(18.dp))
-                                            }
-                                        }
-                                        IconButton(onClick = { showOpenRouterKey = !showOpenRouterKey }) {
-                                            Icon(
-                                                if (showOpenRouterKey) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                                                contentDescription = if (showOpenRouterKey) "Hide key" else "Show key",
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        }
-                                    }
-                                },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
+                                label = "OpenRouter API Key (Keystore Encrypted)",
+                                onValueChange = { keysDraft = keysDraft.copy(openRouterApiKey = it) }
                             )
                             OutlinedTextField(
                                 value = providerDraft.openRouterModel,
@@ -827,14 +732,12 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    OutlinedTextField(
+                    SecretField(
                         value = pendingExportPassphrase,
+                        label = "Optional encryption passphrase",
                         onValueChange = { pendingExportPassphrase = it },
-                        label = { Text("Optional encryption passphrase") },
-                        placeholder = { Text("Leave blank for plain extension-compatible JSON") },
-                        visualTransformation = PasswordVisualTransformation(),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                        noun = "passphrase",
+                        placeholder = "Leave blank for plain extension-compatible JSON"
                     )
                 }
             },
@@ -902,13 +805,11 @@ fun SettingsScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.primary
                         )
-                        OutlinedTextField(
+                        SecretField(
                             value = passphrase,
+                            label = "Decryption passphrase",
                             onValueChange = { passphrase = it; importError = null },
-                            label = { Text("Decryption passphrase") },
-                            visualTransformation = PasswordVisualTransformation(),
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
+                            noun = "passphrase"
                         )
                     }
 
@@ -1059,5 +960,49 @@ private fun AddFrameworkDialog(
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Cancel") }
         }
+    )
+}
+
+@Composable
+private fun SecretField(
+    value: String,
+    label: String,
+    onValueChange: (String) -> Unit,
+    noun: String = "key",
+    placeholder: String? = null
+) {
+    var visible by remember { mutableStateOf(false) }
+    val state = rememberTextFieldState(value)
+    val latestOnChange by rememberUpdatedState(onValueChange)
+    var lastPushed by remember { mutableStateOf(value) }
+    // Typing pushes up to the caller; outside changes (reset, reload) pull down, ignoring echoes of our own push.
+    LaunchedEffect(state) {
+        snapshotFlow { state.text.toString() }.collect { lastPushed = it; latestOnChange(it) }
+    }
+    LaunchedEffect(value) {
+        if (value != lastPushed) state.setTextAndPlaceCursorAtEnd(value)
+    }
+    OutlinedSecureTextField(
+        state = state,
+        label = { Text(label) },
+        placeholder = placeholder?.let { { Text(it) } },
+        textObfuscationMode = if (visible) TextObfuscationMode.Visible else TextObfuscationMode.RevealLastTyped,
+        trailingIcon = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (state.text.isNotEmpty()) {
+                    IconButton(onClick = { state.clearText() }) {
+                        Icon(Icons.Outlined.Clear, contentDescription = "Clear $noun", modifier = Modifier.size(18.dp))
+                    }
+                }
+                IconButton(onClick = { visible = !visible }) {
+                    Icon(
+                        if (visible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                        contentDescription = if (visible) "Hide $noun" else "Show $noun",
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        },
+        modifier = Modifier.fillMaxWidth()
     )
 }
