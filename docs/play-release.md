@@ -4,7 +4,7 @@
 - Application ID: `com.aistudio.promptoptimizer.qxvmkp`
 - Namespace: `com.example`
 - Firebase project: `prompt-e0dc6`
-- Current version: 3.1.0 (versionCode 4). Play requires a higher versionCode for every new upload; bump it before each release build.
+- Current version: 3.1.0 (versionCode 5). Play requires a higher versionCode for every new upload; bump it before each release build.
 - Android SDK target: 36.
 
 An unsigned AAB causes Play's HTTP 403 "All uploaded bundles must be signed".
