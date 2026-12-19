@@ -24,6 +24,8 @@ jobs:
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v5
       - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools'
       - name: Prepare Android SDK and build files
         run: |
           sdkmanager "platforms;android-36"
@@ -62,6 +64,8 @@ jobs:
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v5
       - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools'
       - name: Prepare Android SDK
         run: |
           sdkmanager "platforms;android-36"
