@@ -23,7 +23,7 @@ jobs:
           distribution: temurin
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v5
-      - uses: android-actions/setup-android@v3
+      - uses: android-actions/setup-android@v4
         with:
           packages: 'platform-tools'
       - name: Prepare Android SDK and build files
@@ -42,7 +42,7 @@ jobs:
       - name: Compile, lint, and test
         run: ./gradlew --no-daemon :app:assembleDebug :app:lintDebug :app:testDebugUnitTest
       - name: Keep verified debug APK for installation testing
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: promptoptimizer-debug-apk
           path: app/build/outputs/apk/debug/*.apk
@@ -63,7 +63,7 @@ jobs:
           distribution: temurin
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v5
-      - uses: android-actions/setup-android@v3
+      - uses: android-actions/setup-android@v4
         with:
           packages: 'platform-tools'
       - name: Prepare Android SDK
@@ -103,7 +103,7 @@ jobs:
           printf '%s\n' "Upload certificate SHA-256: $actual" >> "$RUNNER_TEMP/aab-signature-verification.txt"
           sha256sum "$bundle" > "$RUNNER_TEMP/aab-sha256.txt"
       - name: Keep signed Play upload artifact and verification
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: promptoptimizer-signed-play-bundle
           path: |
