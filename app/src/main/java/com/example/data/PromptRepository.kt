@@ -112,7 +112,7 @@ class PromptRepository(private val context: Context) {
 
     private suspend fun migrateLegacyPlaintextKeysIfNeeded() {
         val raw = context.dataStore.data.first()[settingsKey] ?: return
-        runCatching {
+        val _ = runCatching {
             val root = json.parseToJsonElement(raw).jsonObject
             val prov = root["provider"]?.jsonObject ?: return
             val legacyFree = prov["freeLlmApiKey"]?.jsonPrimitive?.contentOrNull.orEmpty()
@@ -142,7 +142,7 @@ class PromptRepository(private val context: Context) {
     private suspend fun migrateLegacyJsonFilesIfNeeded() {
         val legacyDir = File(context.filesDir, "prompt_optimizer")
         if (!legacyDir.exists()) return
-        runCatching {
+        val _ = runCatching {
             File(legacyDir, "library.json").takeIf { it.exists() }?.let { f ->
                 val list = json.decodeFromString<List<LibraryEntry>>(f.readText())
                 list.forEach { db.libraryDao().insert(it.toEntity()) }

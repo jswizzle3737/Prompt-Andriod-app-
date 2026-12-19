@@ -7,7 +7,10 @@ plugins {
 
 android {
     namespace = "com.example"
-    compileSdk = 36
+    compileSdk {
+        // Compose 1.13 requires compiling against API 37.1.
+        version = release(37) { minorApiLevel = 1 }
+    }
 
     defaultConfig {
         applicationId = "com.aistudio.promptoptimizer.qxvmkp"

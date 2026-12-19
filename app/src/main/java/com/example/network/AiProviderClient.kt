@@ -158,18 +158,13 @@ class AiProviderClient {
             override fun onResponse(call: Call, response: Response) {
                 response.use { res ->
                     if (!res.isSuccessful) {
-                        val rawErr = res.body?.string().orEmpty()
+                        val rawErr = res.body.string()
                         trySend(StreamEvent.Error("HTTP ${res.code}: ${extractErrorMessage(rawErr)}"))
                         close()
                         return
                     }
 
                     val body = res.body
-                    if (body == null) {
-                        trySend(StreamEvent.Error("Provider returned an empty stream."))
-                        close()
-                        return
-                    }
 
                     val contentType = res.header("Content-Type").orEmpty()
                     val accumulated = StringBuilder()
@@ -240,7 +235,7 @@ class AiProviderClient {
         try {
             val req = buildRequest(engine, settings, apiKeys, safeSystemPrompt, safeUserMessage, stream = false)
             buildClient(settings.timeoutSeconds, maskPii).newCall(req).execute().use { res ->
-                val raw = res.body?.string().orEmpty()
+                val raw = res.body.string()
                 if (!res.isSuccessful) {
                     return@withContext ProviderResult.Error("HTTP ${res.code}: ${extractErrorMessage(raw)}")
                 }
@@ -265,7 +260,7 @@ class AiProviderClient {
         try {
             val req = buildRequest(engine, settings, apiKeys, "Reply with OK only.", "Connection test.", stream = false)
             buildClient(settings.timeoutSeconds.coerceAtMost(20), true).newCall(req).execute().use { res ->
-                val raw = res.body?.string().orEmpty()
+                val raw = res.body.string()
                 if (!res.isSuccessful) {
                     return@withContext ProviderResult.Error("HTTP ${res.code}: ${extractErrorMessage(raw)}")
                 }

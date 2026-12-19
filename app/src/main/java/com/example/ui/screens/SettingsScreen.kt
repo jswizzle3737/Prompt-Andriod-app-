@@ -58,6 +58,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.foundation.text.input.TextObfuscationMode
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import androidx.compose.material3.OutlinedSecureTextField
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -70,8 +77,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.data.ImportSummary
 import com.example.model.AppSettings
@@ -393,7 +398,7 @@ fun SettingsScreen(
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth()
                             )
-                            ApiKeyField(
+                            SecretField(
                                 value = keysDraft.freeLlmApiKey,
                                 label = "Unified API Key (Optional for local)",
                                 onValueChange = { keysDraft = keysDraft.copy(freeLlmApiKey = it) }
@@ -407,7 +412,7 @@ fun SettingsScreen(
                             )
                         }
                         EngineType.GEMINI -> {
-                            ApiKeyField(
+                            SecretField(
                                 value = keysDraft.geminiApiKey,
                                 label = "Gemini API Key (Keystore Encrypted)",
                                 onValueChange = { keysDraft = keysDraft.copy(geminiApiKey = it) }
@@ -421,7 +426,7 @@ fun SettingsScreen(
                             )
                         }
                         EngineType.OPENAI -> {
-                            ApiKeyField(
+                            SecretField(
                                 value = keysDraft.openAiApiKey,
                                 label = "OpenAI API Key (Keystore Encrypted)",
                                 onValueChange = { keysDraft = keysDraft.copy(openAiApiKey = it) }
@@ -435,7 +440,7 @@ fun SettingsScreen(
                             )
                         }
                         EngineType.ANTHROPIC -> {
-                            ApiKeyField(
+                            SecretField(
                                 value = keysDraft.anthropicApiKey,
                                 label = "Anthropic API Key (Keystore Encrypted)",
                                 onValueChange = { keysDraft = keysDraft.copy(anthropicApiKey = it) }
@@ -449,7 +454,7 @@ fun SettingsScreen(
                             )
                         }
                         EngineType.OPENROUTER -> {
-                            ApiKeyField(
+                            SecretField(
                                 value = keysDraft.openRouterApiKey,
                                 label = "OpenRouter API Key (Keystore Encrypted)",
                                 onValueChange = { keysDraft = keysDraft.copy(openRouterApiKey = it) }
@@ -727,14 +732,12 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    OutlinedTextField(
+                    SecretField(
                         value = pendingExportPassphrase,
+                        label = "Optional encryption passphrase",
                         onValueChange = { pendingExportPassphrase = it },
-                        label = { Text("Optional encryption passphrase") },
-                        placeholder = { Text("Leave blank for plain extension-compatible JSON") },
-                        visualTransformation = PasswordVisualTransformation(),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                        noun = "passphrase",
+                        placeholder = "Leave blank for plain extension-compatible JSON"
                     )
                 }
             },
@@ -802,13 +805,11 @@ fun SettingsScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.primary
                         )
-                        OutlinedTextField(
+                        SecretField(
                             value = passphrase,
+                            label = "Decryption passphrase",
                             onValueChange = { passphrase = it; importError = null },
-                            label = { Text("Decryption passphrase") },
-                            visualTransformation = PasswordVisualTransformation(),
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
+                            noun = "passphrase"
                         )
                     }
 
@@ -963,30 +964,45 @@ private fun AddFrameworkDialog(
 }
 
 @Composable
-private fun ApiKeyField(value: String, label: String, onValueChange: (String) -> Unit) {
+private fun SecretField(
+    value: String,
+    label: String,
+    onValueChange: (String) -> Unit,
+    noun: String = "key",
+    placeholder: String? = null
+) {
     var visible by remember { mutableStateOf(false) }
-    OutlinedTextField(
-        value = value,
-        onValueChange = onValueChange,
+    val state = rememberTextFieldState(value)
+    val latestOnChange by rememberUpdatedState(onValueChange)
+    var lastPushed by remember { mutableStateOf(value) }
+    // Typing pushes up to the caller; outside changes (reset, reload) pull down, ignoring echoes of our own push.
+    LaunchedEffect(state) {
+        snapshotFlow { state.text.toString() }.collect { lastPushed = it; latestOnChange(it) }
+    }
+    LaunchedEffect(value) {
+        if (value != lastPushed) state.setTextAndPlaceCursorAtEnd(value)
+    }
+    OutlinedSecureTextField(
+        state = state,
         label = { Text(label) },
-        visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
+        placeholder = placeholder?.let { { Text(it) } },
+        textObfuscationMode = if (visible) TextObfuscationMode.Visible else TextObfuscationMode.RevealLastTyped,
         trailingIcon = {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (value.isNotEmpty()) {
-                    IconButton(onClick = { onValueChange("") }) {
-                        Icon(Icons.Outlined.Clear, contentDescription = "Clear key", modifier = Modifier.size(18.dp))
+                if (state.text.isNotEmpty()) {
+                    IconButton(onClick = { state.clearText() }) {
+                        Icon(Icons.Outlined.Clear, contentDescription = "Clear $noun", modifier = Modifier.size(18.dp))
                     }
                 }
                 IconButton(onClick = { visible = !visible }) {
                     Icon(
                         if (visible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                        contentDescription = if (visible) "Hide key" else "Show key",
+                        contentDescription = if (visible) "Hide $noun" else "Show $noun",
                         modifier = Modifier.size(18.dp)
                     )
                 }
             }
         },
-        singleLine = true,
         modifier = Modifier.fillMaxWidth()
     )
 }

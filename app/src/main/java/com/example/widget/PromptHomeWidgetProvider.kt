@@ -229,7 +229,7 @@ class PromptHomeWidgetProvider : AppWidgetProvider() {
         const val EXTRA_ENTRY_ID = "extra_entry_id"
 
         fun requestUpdate(context: Context) {
-            runCatching {
+            val _ = runCatching {
                 val appContext = context.applicationContext
                 val manager = AppWidgetManager.getInstance(appContext)
                 val component = ComponentName(appContext, PromptHomeWidgetProvider::class.java)

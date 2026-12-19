@@ -28,7 +28,7 @@ jobs:
           packages: 'platform-tools'
       - name: Prepare Android SDK and build files
         run: |
-          sdkmanager "platforms;android-36"
+          sdkmanager "platforms;android-37.1"
           chmod +x gradlew
           if [ ! -f debug.keystore ]; then
             keytool -genkeypair -keystore debug.keystore -storepass android -keypass android \
@@ -68,7 +68,7 @@ jobs:
           packages: 'platform-tools'
       - name: Prepare Android SDK
         run: |
-          sdkmanager "platforms;android-36"
+          sdkmanager "platforms;android-37.1"
           chmod +x gradlew
       - name: Build and verify signed release
         shell: bash

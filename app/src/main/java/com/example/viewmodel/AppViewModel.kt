@@ -231,7 +231,7 @@ class AppViewModel(
                 ?.ifBlank { null }
                 ?: repository.loadDraft(KEY_TEMPLATE_VARS)
             if (rawVars.isNotBlank()) {
-                runCatching {
+                val _ = runCatching {
                     _templateVarDrafts.value = json.decodeFromString<Map<String, Map<String, String>>>(rawVars)
                 }
             }

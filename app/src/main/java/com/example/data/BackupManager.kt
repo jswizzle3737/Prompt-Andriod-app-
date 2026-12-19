@@ -84,8 +84,8 @@ object BackupManager {
             rawText
         }
 
-        // Try direct v2 decode first
-        runCatching {
+        // Try direct v2 decode first; failure falls through to the extension parser.
+        val _ = runCatching {
             val decoded = json.decodeFromString<BackupBundleV2>(plain)
             if (decoded.library.isNotEmpty() || decoded.memoryProjects.isNotEmpty() ||
                 decoded.memoryEntries.isNotEmpty() || decoded.frameworks.isNotEmpty() ||

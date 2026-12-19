@@ -161,6 +161,7 @@ fun StudioScreen(
     onToast: (String) -> Unit
 ) {
     val context = LocalContext.current
+    val voiceUnavailable = stringResource(R.string.voice_unavailable)
     val haptic = LocalHapticFeedback.current
     val ext = LocalExtendedColors.current
     val activeEngine = EngineType.fromId(settings.engineId)
@@ -377,7 +378,7 @@ fun StudioScreen(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             VoiceDictationButton(
                                 onTextResult = onAppendVoiceText,
-                                onUnavailable = { onToast(context.getString(R.string.voice_unavailable)) },
+                                onUnavailable = { onToast(voiceUnavailable) },
                                 testTag = "studio_voice_button"
                             )
                             if (state.draft.isNotEmpty() || state.resultText.isNotEmpty()) {
