@@ -7,14 +7,17 @@ plugins {
 
 android {
     namespace = "com.example"
-    compileSdk = 36
+    compileSdk {
+        // Compose 1.13 requires compiling against API 37.1.
+        version = release(37) { minorApiLevel = 1 }
+    }
 
     defaultConfig {
         applicationId = "com.aistudio.promptoptimizer.qxvmkp"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "3.1.0"
+        versionCode = 6
+        versionName = "3.2.0"
     }
 
     signingConfigs {
@@ -50,7 +53,8 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -75,6 +79,11 @@ android {
     }
 }
 
+ksp {
+    // Committed schema JSON lets future versions write and test real Room migrations.
+    arg("room.schemaLocation", "$projectDir/schemas")
+}
+
 dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
@@ -95,5 +104,6 @@ dependencies {
     ksp(libs.androidx.room.compiler)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.okhttp)
+    testImplementation(libs.junit)
     debugImplementation(libs.androidx.compose.ui.tooling)
 }

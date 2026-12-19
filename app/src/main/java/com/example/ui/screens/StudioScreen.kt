@@ -1,12 +1,18 @@
 package com.example.ui.screens
 
+import android.content.ClipboardManager
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -23,24 +29,31 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.CompareArrows
+import androidx.compose.material.icons.automirrored.outlined.HelpOutline
+import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Cancel
 import androidx.compose.material.icons.outlined.Clear
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.Email
-import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.OfflineBolt
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Tune
-import androidx.compose.material.icons.outlined.Undo
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -60,6 +73,7 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -69,19 +83,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.material.icons.outlined.HelpOutline
-import androidx.compose.material.icons.outlined.Layers
-import androidx.compose.foundation.text.selection.SelectionContainer
 import com.example.R
 import com.example.domain.DiffViewMode
 import com.example.domain.PromptEngine
+import com.example.domain.PromptVariantOption
 import com.example.domain.ScorerAndDiff
 import com.example.domain.TraitResult
 import com.example.model.AppSettings
@@ -99,15 +113,24 @@ import com.example.ui.components.PromptVariantsCard
 import com.example.ui.components.SaveToLibraryDialog
 import com.example.ui.components.ScoreBadge
 import com.example.ui.components.ScoreBreakdownCard
-import com.example.ui.components.SectionLabelRow
 import com.example.ui.components.SideBySideDiffPanel
 import com.example.ui.components.VoiceDictationButton
 import com.example.ui.components.copyToClipboard
 import com.example.ui.components.sharePlainText
 import com.example.ui.theme.LocalExtendedColors
+import com.example.ui.theme.LocalSpacing
 import com.example.viewmodel.StudioUiState
 
-@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
+private val QUICK_STARTER_PROMPTS = listOf(
+    "Fix code" to "Fix this crash in my Kotlin coroutine flow and explain the root cause with a clean unit test.",
+    "Write a spec" to "Draft a concise product spec for a mobile offline sync feature including edge cases and rollout metrics.",
+    "Summarize" to "Summarize key trends, anomalies, and three prioritized recommendations from this quarterly report."
+)
+
+/** Quick actions shown under the prompt. The rest live in the Options sheet. */
+private const val VISIBLE_QUICK_ACTIONS = 4
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun StudioScreen(
     state: StudioUiState,
@@ -142,32 +165,55 @@ fun StudioScreen(
     onApplyClarifyAndOptimize: () -> Unit,
     onDismissClarify: () -> Unit,
     onGenerateVariants: () -> Unit,
-    onUseVariant: (com.example.domain.PromptVariantOption) -> Unit,
+    onUseVariant: (PromptVariantOption) -> Unit,
     onDismissVariants: () -> Unit,
     onApplyTraitFix: (TraitResult) -> Unit,
     onToast: (String) -> Unit
 ) {
     val context = LocalContext.current
+    val voiceUnavailable = stringResource(R.string.voice_unavailable)
     val haptic = LocalHapticFeedback.current
     val ext = LocalExtendedColors.current
+    val spacing = LocalSpacing.current
     val activeEngine = EngineType.fromId(settings.engineId)
 
     var showSaveDialog by remember { mutableStateOf(false) }
-    var showControlsSheet by remember { mutableStateOf(false) }
+    var showOptions by remember { mutableStateOf(false) }
+    var showResultDetails by remember { mutableStateOf(false) }
     var showFullScreenDiff by remember { mutableStateOf(false) }
 
     val draftWords = remember(state.draft) { ScorerAndDiff.wordCount(state.draft) }
-    val draftTokens = remember(state.draft) { ScorerAndDiff.estimateTokens(state.draft) }
 
     val activeFrameworkLabel = remember(state.selectedFrameworkId, frameworks) {
         if (state.selectedFrameworkId == "auto") "Auto"
         else frameworks.find { it.id == state.selectedFrameworkId }?.name ?: "Auto"
     }
-    val activeModeLabel = remember(state.selectedModeId) {
-        PromptEngine.MODES.find { it.id == state.selectedModeId }?.name ?: "Auto"
+    val customizedControlCount = remember(
+        state.selectedFrameworkId, state.selectedModeId, state.selectedIntensity,
+        state.selectedTargetProfileId, state.selectedProfileId, state.attachedMemoryIds
+    ) {
+        listOf(
+            state.selectedFrameworkId != "auto",
+            state.selectedModeId != "auto",
+            state.selectedIntensity != OptimizationIntensity.BALANCED,
+            state.selectedTargetProfileId.isNotEmpty(),
+            state.selectedProfileId.isNotEmpty(),
+            state.attachedMemoryIds.isNotEmpty()
+        ).count { it }
     }
-    val activeTargetLabel = remember(state.selectedTargetProfileId) {
-        PromptEngine.TARGET_PROFILES.find { it.id == state.selectedTargetProfileId }?.name
+    val detailsExpanded = showResultDetails || state.diffViewMode != DiffViewMode.FINAL
+    val isSensitiveCopy = state.detectedSecrets.isNotEmpty() || state.lastMaskedPii || state.attachedMemoryIds.isNotEmpty()
+
+    fun copyResult() {
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        copyToClipboard(context, "Optimized Prompt", state.resultText, isSensitive = isSensitiveCopy)
+        onToast(if (isSensitiveCopy) "Copied (preview hidden for privacy)" else "Copied")
+    }
+
+    fun pasteFromClipboard() {
+        val clip = context.getSystemService(ClipboardManager::class.java)?.primaryClip
+        val text = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+        if (text.isBlank()) onToast("Clipboard is empty") else onDraftChange(text)
     }
 
     Box(
@@ -181,339 +227,192 @@ fun StudioScreen(
                 .widthIn(max = 720.dp)
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(horizontal = spacing.screen, vertical = spacing.gap),
+            verticalArrangement = Arrangement.spacedBy(spacing.gap)
         ) {
-            // Smart Share Routing Banner (One-tap switch between Optimizer Studio & Email Replies)
-            AnimatedVisibility(visible = smartShareBanner != null) {
-                smartShareBanner?.let { banner ->
-                    Surface(
-                        shape = MaterialTheme.shapes.medium,
-                        color = ext.accentSoft,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f))
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Email,
-                                contentDescription = null,
-                                tint = ext.accentFg,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = "Shared text loaded. Need an email reply instead?",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = ext.accentFg,
-                                modifier = Modifier.weight(1f)
-                            )
-                            TextButton(
-                                onClick = onSwitchShareToEmail,
-                                modifier = Modifier.testTag("smart_share_to_email_button")
-                            ) {
-                                Text("Email Studio")
-                            }
-                            IconButton(onClick = onDismissShareBanner) {
-                                Icon(Icons.Outlined.Clear, contentDescription = "Dismiss share notice", modifier = Modifier.size(18.dp))
-                            }
-                        }
-                    }
-                }
+            // One notice at a time, most important first.
+            when {
+                state.detectedSecrets.isNotEmpty() -> NoticeBanner(
+                    icon = Icons.Outlined.Shield,
+                    tint = ext.danger,
+                    background = ext.dangerSoft,
+                    text = "Looks like a password or key: ${state.detectedSecrets.joinToString(", ")}. Hide it before sending.",
+                    actionLabel = "Hide it",
+                    onAction = onRedactSecrets,
+                    actionTag = "redact_secrets_button"
+                )
+                smartShareBanner != null && settings.emailEnabled -> NoticeBanner(
+                    icon = Icons.Outlined.Email,
+                    tint = ext.accentFg,
+                    background = ext.accentSoft,
+                    text = "Shared text added. Want to reply to it as an email?",
+                    actionLabel = "Open Email",
+                    onAction = onSwitchShareToEmail,
+                    actionTag = "smart_share_to_email_button",
+                    onDismiss = onDismissShareBanner
+                )
+                activeEngine != EngineType.OFFLINE && !settings.maskPiiBeforeSending -> NoticeBanner(
+                    icon = Icons.Outlined.WarningAmber,
+                    tint = ext.warning,
+                    background = ext.warningSoft,
+                    text = "Privacy filter is off. Emails, phone numbers and keys are sent to ${activeEngine.label} as typed."
+                )
             }
 
-            // Explicit Pre-Flight PII Warning whenever redaction is toggled OFF on a live provider
-            AnimatedVisibility(visible = activeEngine != EngineType.OFFLINE && !settings.maskPiiBeforeSending) {
-                Surface(
-                    shape = MaterialTheme.shapes.medium,
-                    color = ext.warningSoft,
-                    border = BorderStroke(1.dp, ext.warning.copy(alpha = 0.55f))
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.WarningAmber,
-                            contentDescription = "PII redaction disabled warning",
-                            tint = ext.warning,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            text = "PII & credential redaction is OFF. Raw prompts and attached memory excerpts will be sent to ${activeEngine.label}.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                }
-            }
-
-            // Local Secret / Credential Detection Banner
-            AnimatedVisibility(visible = state.detectedSecrets.isNotEmpty()) {
-                Surface(
-                    shape = MaterialTheme.shapes.medium,
-                    color = ext.dangerSoft,
-                    border = BorderStroke(1.dp, ext.danger.copy(alpha = 0.5f))
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Shield,
-                            contentDescription = "Credential warning",
-                            tint = ext.danger,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Possible credential detected",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = ext.danger
-                            )
-                            Text(
-                                text = "Found ${state.detectedSecrets.joinToString(", ")}. Redact locally before sharing.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                        TextButton(
-                            onClick = onRedactSecrets,
-                            modifier = Modifier.testTag("redact_secrets_button")
-                        ) {
-                            Text("Redact", color = ext.danger)
-                        }
-                    }
-                }
-            }
-
-            // Dead-Clean Simple Mode Draft Input Card
+            // 1. Prompt input
             Card(
                 shape = MaterialTheme.shapes.large,
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
             ) {
-                Column(modifier = Modifier.padding(14.dp)) {
-                    SectionLabelRow(
-                        title = "Prompt Draft",
-                        trailing = {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    text = "$draftWords words · ~$draftTokens tok",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                VoiceDictationButton(
-                                    onTextResult = onAppendVoiceText,
-                                    onUnavailable = { onToast(context.getString(R.string.voice_unavailable)) },
-                                    testTag = "studio_voice_button"
-                                )
-                                if (state.draft.isNotEmpty() || state.resultText.isNotEmpty()) {
-                                    TextButton(
-                                        onClick = onClear,
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                                        modifier = Modifier.testTag("studio_clear_button")
-                                    ) {
-                                        Text(stringResource(R.string.action_clear))
-                                    }
-                                }
+                Column(
+                    modifier = Modifier.padding(spacing.card),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Your prompt",
+                            style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.weight(1f)
+                        )
+                        VoiceDictationButton(
+                            onTextResult = onAppendVoiceText,
+                            onUnavailable = { onToast(voiceUnavailable) },
+                            testTag = "studio_voice_button"
+                        )
+                        if (state.draft.isEmpty() && state.resultText.isEmpty()) {
+                            TextButton(onClick = ::pasteFromClipboard, modifier = Modifier.testTag("studio_paste_button")) {
+                                Icon(Icons.Outlined.ContentPaste, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(stringResource(R.string.action_paste))
+                            }
+                        } else {
+                            TextButton(onClick = onClear, modifier = Modifier.testTag("studio_clear_button")) {
+                                Icon(Icons.Outlined.Clear, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(stringResource(R.string.action_clear))
                             }
                         }
-                    )
-                    Spacer(Modifier.height(6.dp))
+                    }
+
                     OutlinedTextField(
                         value = state.draft,
                         onValueChange = onDraftChange,
-                        placeholder = {
-                            Text(
-                                stringResource(R.string.studio_draft_placeholder),
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                        },
-                        minLines = 4,
-                        maxLines = 8,
+                        placeholder = { Text(stringResource(R.string.studio_draft_placeholder)) },
+                        textStyle = MaterialTheme.typography.bodyLarge,
+                        minLines = 5,
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("studio_draft_input")
                     )
 
-                    Spacer(Modifier.height(10.dp))
-
-                    // One-Tap Quick Actions Strip
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        PromptEngine.QUICK_ACTIONS.forEach { action ->
-                            AssistChip(
-                                onClick = { onOptimize(action.id) },
-                                enabled = !state.isOptimizing,
-                                label = { Text(action.label) },
-                                modifier = Modifier.testTag("quick_action_${action.id}")
+                    if (state.draft.isBlank()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Try:",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            QUICK_STARTER_PROMPTS.forEach { (label, prompt) ->
+                                AssistChip(onClick = { onDraftChange(prompt) }, label = { Text(label) })
+                            }
                         }
-                    }
-                }
-            }
-
-            // Progressive Disclosure: Single Summary Pill Row -> Opens M3 ModalBottomSheet
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(MaterialTheme.shapes.medium)
-                    .clickable { showControlsSheet = true }
-                    .testTag("studio_controls_summary_pill"),
-                shape = MaterialTheme.shapes.medium,
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Tune,
-                            contentDescription = "Open advanced prompt controls",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        val summaryParts = buildList {
-                            add(activeFrameworkLabel)
-                            if (state.selectedModeId != "auto") add(activeModeLabel)
-                            add(state.selectedIntensity.label)
-                            activeTargetLabel?.let { add(it) }
-                            if (state.attachedMemoryIds.isNotEmpty()) add("${state.attachedMemoryIds.size} memory")
-                        }
+                    } else {
                         Text(
-                            text = summaryParts.joinToString(" · "),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            text = "$draftWords ${if (draftWords == 1) "word" else "words"}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.align(Alignment.End)
                         )
                     }
-                    Text(
-                        text = "Tune",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary
-                    )
                 }
             }
 
-            // Primary Optimize CTA + Visible Cancel Button during live SSE streaming
+            // 2. Options + Optimize
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Button(
-                    onClick = { onOptimize(null) },
+                OutlinedButton(
+                    onClick = { showOptions = true },
                     enabled = !state.isOptimizing,
                     modifier = Modifier
-                        .weight(1f)
                         .height(52.dp)
-                        .testTag("optimize_button"),
-                    shape = MaterialTheme.shapes.medium
+                        .testTag("studio_controls_summary_pill"),
+                    shape = MaterialTheme.shapes.medium,
+                    contentPadding = PaddingValues(horizontal = 14.dp)
                 ) {
-                    if (state.isOptimizing) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Text(if (state.isStreaming) "Streaming…" else "Optimizing…")
-                    } else {
-                        Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = if (state.selectedFrameworkId == "auto") "Optimize Prompt"
-                            else "Optimize · $activeFrameworkLabel",
-                            style = MaterialTheme.typography.labelLarge
-                        )
+                    BadgedBox(badge = { if (customizedControlCount > 0) Badge { Text("$customizedControlCount") } }) {
+                        Icon(Icons.Outlined.Tune, contentDescription = null, modifier = Modifier.size(20.dp))
                     }
+                    Spacer(Modifier.width(8.dp))
+                    Text("Options")
                 }
 
                 if (state.isOptimizing) {
                     OutlinedButton(
                         onClick = onCancelStream,
                         modifier = Modifier
+                            .weight(1f)
                             .height(52.dp)
                             .testTag("cancel_stream_button"),
                         shape = MaterialTheme.shapes.medium
                     ) {
-                        Icon(Icons.Outlined.Cancel, contentDescription = "Cancel generation", modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Cancel")
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(10.dp))
+                        Text("Stop")
+                    }
+                } else {
+                    Button(
+                        onClick = { onOptimize(null) },
+                        enabled = state.draft.isNotBlank(),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(52.dp)
+                            .testTag("optimize_button"),
+                        shape = MaterialTheme.shapes.medium
+                    ) {
+                        Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = if (state.selectedFrameworkId == "auto") "Optimize" else "Optimize · $activeFrameworkLabel",
+                            style = MaterialTheme.typography.labelLarge
+                        )
                     }
                 }
             }
 
-            // Coaching Actions Row: Clarify First + 3 Competing Variants
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            // 3. A few one-tap actions, only once there's something to act on
+            AnimatedVisibility(
+                visible = state.draft.isNotBlank() && !state.isOptimizing,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically()
             ) {
-                OutlinedButton(
-                    onClick = onRequestClarify,
-                    enabled = !state.isOptimizing && !state.isLoadingClarify && state.draft.isNotBlank(),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("studio_clarify_button"),
-                    shape = MaterialTheme.shapes.medium
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    if (state.isLoadingClarify) {
-                        CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp)
-                    } else {
-                        Icon(Icons.Outlined.HelpOutline, contentDescription = null, modifier = Modifier.size(17.dp))
+                    PromptEngine.QUICK_ACTIONS.take(VISIBLE_QUICK_ACTIONS).forEach { action ->
+                        AssistChip(
+                            onClick = { onOptimize(action.id) },
+                            label = { Text(action.label) },
+                            modifier = Modifier.testTag("quick_action_${action.id}")
+                        )
                     }
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = if (state.showClarifyHint) "Clarify First" else stringResource(R.string.action_clarify),
-                        maxLines = 1
-                    )
-                }
-
-                OutlinedButton(
-                    onClick = onGenerateVariants,
-                    enabled = !state.isOptimizing && !state.isLoadingVariants && state.draft.isNotBlank(),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("studio_variants_button"),
-                    shape = MaterialTheme.shapes.medium
-                ) {
-                    if (state.isLoadingVariants) {
-                        CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp)
-                    } else {
-                        Icon(Icons.Outlined.Layers, contentDescription = null, modifier = Modifier.size(17.dp))
-                    }
-                    Spacer(Modifier.width(6.dp))
-                    Text(stringResource(R.string.action_variants), maxLines = 1)
                 }
             }
 
-            // 3 Competing Prompt Variants Picker
             AnimatedVisibility(visible = state.variants.isNotEmpty()) {
-                val isSensitiveVariantCopy = state.detectedSecrets.isNotEmpty() || state.attachedMemoryIds.isNotEmpty()
                 PromptVariantsCard(
                     variants = state.variants,
                     onUseVariant = onUseVariant,
@@ -523,15 +422,14 @@ fun StudioScreen(
                             context = context,
                             label = "Prompt Variant (${variant.styleLabel})",
                             text = variant.text,
-                            isSensitive = isSensitiveVariantCopy
+                            isSensitive = state.detectedSecrets.isNotEmpty() || state.attachedMemoryIds.isNotEmpty()
                         )
-                        onToast("Copied ${variant.styleLabel} variant")
+                        onToast("Copied ${variant.styleLabel} version")
                     },
                     onDismiss = onDismissVariants
                 )
             }
 
-            // Resilient Error Banner with One-Tap Instant Offline Fallback
             state.errorMessage?.let { err ->
                 Surface(
                     shape = MaterialTheme.shapes.medium,
@@ -544,7 +442,7 @@ fun StudioScreen(
                             .padding(12.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text(text = err, color = ext.danger, style = MaterialTheme.typography.bodySmall)
+                        Text(text = err, color = ext.danger, style = MaterialTheme.typography.bodyMedium)
                         if (state.canFallbackOffline) {
                             OutlinedButton(
                                 onClick = onOfflineFallback,
@@ -552,7 +450,7 @@ fun StudioScreen(
                             ) {
                                 Icon(Icons.Outlined.OfflineBolt, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Use Instant Offline Template")
+                                Text("Try offline instead")
                             }
                         }
                     }
@@ -564,64 +462,57 @@ fun StudioScreen(
                     Text(
                         text = notice,
                         color = ext.accentFg,
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.padding(12.dp)
                     )
                 }
             }
 
-            // Optimized Result Card with Mobile-First Inline Diff & Accept / Revert
-            if (state.resultText.isNotEmpty()) {
-                val isSensitiveCopy = state.detectedSecrets.isNotEmpty() ||
-                    state.lastMaskedPii ||
-                    state.attachedMemoryIds.isNotEmpty()
-
+            // 4. Result
+            AnimatedVisibility(
+                visible = state.resultText.isNotEmpty(),
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically()
+            ) {
                 Card(
                     shape = MaterialTheme.shapes.large,
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
                 ) {
                     Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        modifier = Modifier.padding(spacing.card),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = if (state.isStreaming) "Live Stream" else "Optimized Prompt",
+                                    text = if (state.isStreaming) "Writing…" else "Optimized prompt",
                                     style = MaterialTheme.typography.titleMedium
                                 )
-                                Text(
-                                    text = "${state.resolvedFrameworkName} · ${state.usedEngineLabel}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                if (state.resolvedFrameworkName.isNotBlank()) {
+                                    Text(
+                                        text = "${state.resolvedFrameworkName} · ${state.usedEngineLabel}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                             state.score?.score?.let { sc ->
-                                ScoreBadge(sc, modifier = Modifier.testTag("result_score_badge"))
+                                Box(
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .clickable { showResultDetails = !showResultDetails },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    ScoreBadge(sc, modifier = Modifier.testTag("result_score_badge"))
+                                }
                             }
                         }
 
-                        // 3-Way Segmented Toggle: Final | Inline | Split
-                        if (!state.isStreaming && state.diffSegments.isNotEmpty()) {
-                            DiffModeSelector(
-                                mode = state.diffViewMode,
-                                onSelectMode = onSelectDiffViewMode
-                            )
-
-                            DiffSummaryStrip(
-                                stats = state.diffStats,
-                                originalScore = state.originalScore?.score,
-                                optimizedScore = state.score?.score,
-                                onExpandFullScreen = { showFullScreenDiff = true }
-                            )
-                        }
-
-                        // Versions strip
                         if (state.versions.size > 1 && !state.isStreaming) {
                             Row(
                                 modifier = Modifier
@@ -639,19 +530,14 @@ fun StudioScreen(
                             }
                         }
 
-                        // Final text, Inline Diff, or Side-by-Side Split Diff
                         Surface(
                             shape = MaterialTheme.shapes.medium,
                             color = ext.sunken,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                         ) {
                             when {
-                                !state.isStreaming && state.diffViewMode == DiffViewMode.INLINE && state.diffSegments.isNotEmpty() -> {
-                                    InlineDiffPanel(
-                                        segments = state.diffSegments,
-                                        modifier = Modifier.padding(12.dp)
-                                    )
-                                }
+                                !state.isStreaming && state.diffViewMode == DiffViewMode.INLINE && state.diffSegments.isNotEmpty() ->
+                                    InlineDiffPanel(segments = state.diffSegments, modifier = Modifier.padding(12.dp))
                                 !state.isStreaming && state.diffViewMode == DiffViewMode.SIDE_BY_SIDE && state.sideBySideRows.isNotEmpty() -> {
                                     val origText = state.originalDraftBeforeResult.ifBlank { state.draft }
                                     SideBySideDiffPanel(
@@ -660,350 +546,183 @@ fun StudioScreen(
                                         optimizedWordCount = state.evaluation?.wordsAfter ?: ScorerAndDiff.wordCount(state.resultText)
                                     )
                                 }
-                                else -> {
-                                    SelectionContainer {
-                                        Text(
-                                            text = state.resultText,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(12.dp)
-                                                .testTag("optimized_result_text")
-                                        )
-                                    }
+                                else -> SelectionContainer {
+                                    Text(
+                                        text = state.resultText,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(12.dp)
+                                            .testTag("optimized_result_text")
+                                    )
                                 }
                             }
                         }
 
-                        // Explanation Chips
-                        if (state.chips.isNotEmpty() && !state.isStreaming) {
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                state.chips.forEach { chip ->
-                                    Surface(
-                                        shape = RoundedCornerShape(999.dp),
-                                        color = ext.accentSoft
-                                    ) {
-                                        Text(
-                                            text = chip.label,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = ext.accentFg,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        // Evaluation summary
-                        state.evaluation?.let { ev ->
-                            val deltaStr = ev.deltaPercent?.let { pct ->
-                                if (pct >= 0) "+$pct%" else "$pct%"
-                            } ?: ""
-                            Text(
-                                text = "${ev.wordsBefore} → ${ev.wordsAfter} words ($deltaStr) · ${ev.intent.summary}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-
-                        // Interactive Score Breakdown & One-Tap Trait Fixes
-                        if (!state.isStreaming && state.score != null && (state.score.hit.isNotEmpty() || state.score.missed.isNotEmpty())) {
-                            ScoreBreakdownCard(
-                                score = state.score,
-                                isBusy = state.isOptimizing,
-                                onApplyTraitFix = onApplyTraitFix
-                            )
-                        }
-
-                        // One-Tap Accept & Revert Bar
                         if (!state.isStreaming) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
+                                Button(
+                                    onClick = ::copyResult,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("copy_result_button"),
+                                    shape = MaterialTheme.shapes.medium
+                                ) {
+                                    Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(stringResource(R.string.action_copy))
+                                }
                                 OutlinedButton(
                                     onClick = onAcceptResult,
                                     modifier = Modifier
                                         .weight(1f)
-                                        .testTag("accept_rewrite_button")
+                                        .height(48.dp)
+                                        .testTag("accept_rewrite_button"),
+                                    shape = MaterialTheme.shapes.medium
                                 ) {
-                                    Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Accept")
-                                }
-                                OutlinedButton(
-                                    onClick = onRevertResult,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("revert_rewrite_button")
-                                ) {
-                                    Icon(Icons.Outlined.Undo, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Revert")
+                                    Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Keep editing")
                                 }
                             }
-                        }
-
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                        // Copy / Share / Save Bar
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Button(
-                                    onClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        copyToClipboard(
-                                            context = context,
-                                            label = "Optimized Prompt",
-                                            text = state.resultText,
-                                            isSensitive = isSensitiveCopy
-                                        )
-                                        onToast(
-                                            if (isSensitiveCopy) "Copied privately (clipboard preview hidden)"
-                                            else "Copied optimized prompt"
-                                        )
-                                    },
-                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                                    modifier = Modifier.testTag("copy_result_button")
-                                ) {
-                                    Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(stringResource(R.string.action_copy))
-                                }
-
-                                OutlinedButton(
-                                    onClick = { sharePlainText(context, state.resultText) },
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                                    modifier = Modifier.testTag("share_result_button")
-                                ) {
-                                    Icon(Icons.Outlined.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(stringResource(R.string.action_share))
-                                }
-                            }
-
-                            IconButton(
-                                onClick = { showSaveDialog = true },
-                                modifier = Modifier.testTag("save_to_library_button")
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.BookmarkBorder,
-                                    contentDescription = stringResource(R.string.cd_save_library),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(22.dp)
-                                )
+                                ResultAction(Icons.Outlined.BookmarkBorder, "Save", "save_to_library_button") { showSaveDialog = true }
+                                ResultAction(Icons.Outlined.Share, stringResource(R.string.action_share), "share_result_button") {
+                                    sharePlainText(context, state.resultText)
+                                }
+                                ResultAction(Icons.AutoMirrored.Outlined.Undo, "Original", "revert_rewrite_button", onClick = onRevertResult)
+                                ResultAction(Icons.Outlined.Add, stringResource(R.string.action_new_prompt), "new_prompt_button", onClick = onClear)
+                            }
+
+                            if (state.diffSegments.isNotEmpty() || state.score != null) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .minimumInteractiveComponentSize()
+                                        .clip(MaterialTheme.shapes.small)
+                                        .clickable {
+                                            if (detailsExpanded) {
+                                                showResultDetails = false
+                                                if (state.diffViewMode != DiffViewMode.FINAL) onSelectDiffViewMode(DiffViewMode.FINAL)
+                                            } else {
+                                                showResultDetails = true
+                                            }
+                                        }
+                                        .testTag("studio_result_details_toggle"),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Outlined.CompareArrows,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = "What changed",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text(
+                                        text = if (detailsExpanded) "Hide" else "Show",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+
+                                AnimatedVisibility(visible = detailsExpanded) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        if (state.diffSegments.isNotEmpty()) {
+                                            DiffModeSelector(
+                                                mode = state.diffViewMode,
+                                                onSelectMode = { mode ->
+                                                    showResultDetails = true
+                                                    onSelectDiffViewMode(mode)
+                                                }
+                                            )
+                                            DiffSummaryStrip(
+                                                stats = state.diffStats,
+                                                originalScore = state.originalScore?.score,
+                                                optimizedScore = state.score?.score,
+                                                onExpandFullScreen = { showFullScreenDiff = true }
+                                            )
+                                        }
+                                        if (state.chips.isNotEmpty()) {
+                                            FlowRow(
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                state.chips.forEach { chip ->
+                                                    Surface(shape = RoundedCornerShape(999.dp), color = ext.accentSoft) {
+                                                        Text(
+                                                            text = chip.label,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = ext.accentFg,
+                                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        state.evaluation?.let { ev ->
+                                            val deltaStr = ev.deltaPercent?.let { pct -> if (pct >= 0) " (+$pct%)" else " ($pct%)" }.orEmpty()
+                                            Text(
+                                                text = "${ev.wordsBefore} → ${ev.wordsAfter} words$deltaStr · ${ev.intent.summary}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        if (state.score != null && (state.score.hit.isNotEmpty() || state.score.missed.isNotEmpty())) {
+                                            ScoreBreakdownCard(
+                                                score = state.score,
+                                                isBusy = state.isOptimizing,
+                                                onApplyTraitFix = onApplyTraitFix
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
-                    }
-                }
-            } else {
-                Surface(
-                    shape = MaterialTheme.shapes.large,
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(20.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.AutoAwesome,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(28.dp)
-                        )
-                        Text(
-                            text = stringResource(R.string.studio_empty_output),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
                     }
                 }
             }
 
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(spacing.gap))
         }
     }
 
-    // Progressive Disclosure ModalBottomSheet for all Advanced Controls
-    if (showControlsSheet) {
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(
-            onDismissRequest = { showControlsSheet = false },
-            sheetState = sheetState,
-            containerColor = MaterialTheme.colorScheme.surface
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Optimization Controls", style = MaterialTheme.typography.titleLarge)
-                    TextButton(onClick = { showControlsSheet = false }) { Text("Done") }
-                }
-
-                // 1. Frameworks
-                Text("Framework", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    FilterChip(
-                        selected = state.selectedFrameworkId == "auto",
-                        onClick = { onSelectFramework("auto") },
-                        label = { Text("⚡ Auto") },
-                        modifier = Modifier.testTag("framework_chip_auto")
-                    )
-                    frameworks.forEach { fw ->
-                        FilterChip(
-                            selected = state.selectedFrameworkId == fw.id,
-                            onClick = { onSelectFramework(fw.id) },
-                            label = { Text("${fw.emoji} ${fw.name}") },
-                            modifier = Modifier.testTag("framework_chip_${fw.id}")
-                        )
-                    }
-                }
-
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                // 2. Intensity
-                Text("Editing Intensity", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                    OptimizationIntensity.entries.forEachIndexed { idx, level ->
-                        SegmentedButton(
-                            selected = state.selectedIntensity == level,
-                            onClick = { onSelectIntensity(level) },
-                            shape = SegmentedButtonDefaults.itemShape(idx, OptimizationIntensity.entries.size),
-                            modifier = Modifier.testTag("intensity_${level.id}")
-                        ) { Text(level.label) }
-                    }
-                }
-
-                // 3. Task Mode
-                Text("Task Mode", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    PromptEngine.MODES.forEach { mode ->
-                        FilterChip(
-                            selected = state.selectedModeId == mode.id,
-                            onClick = { onSelectMode(mode.id) },
-                            label = { Text(mode.name) }
-                        )
-                    }
-                }
-
-                // 4. Target AI Model
-                Text("Target AI Model", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    FilterChip(
-                        selected = state.selectedTargetProfileId.isEmpty(),
-                        onClick = { onSelectTargetProfile("") },
-                        label = { Text("Any Model") }
-                    )
-                    PromptEngine.TARGET_PROFILES.forEach { target ->
-                        FilterChip(
-                            selected = state.selectedTargetProfileId == target.id,
-                            onClick = { onSelectTargetProfile(target.id) },
-                            label = { Text(target.name) }
-                        )
-                    }
-                }
-
-                // 5. Instruction Profile
-                Text("Instruction Profile", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    FilterChip(
-                        selected = state.selectedProfileId.isEmpty(),
-                        onClick = { onSelectProfile("") },
-                        label = { Text("None") }
-                    )
-                    PromptEngine.DEFAULT_PROFILES.forEach { profile ->
-                        FilterChip(
-                            selected = state.selectedProfileId == profile.id,
-                            onClick = { onSelectProfile(profile.id) },
-                            label = { Text(profile.name) }
-                        )
-                    }
-                }
-
-                // 6. Multi-Step Workflows
-                Text("Multi-Step Workflows", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    PromptEngine.DEFAULT_WORKFLOWS.forEach { wf ->
-                        OutlinedButton(
-                            onClick = {
-                                showControlsSheet = false
-                                onRunWorkflow(wf.id)
-                            },
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                            modifier = Modifier.testTag("workflow_${wf.id}")
-                        ) {
-                            Icon(Icons.Outlined.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("${wf.name} (${wf.steps.size})")
-                        }
-                    }
-                }
-
-                // 7. Project Memory Attachments
-                if (attachableMemories.isNotEmpty()) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Outlined.Memory, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = "Attach Project Memory (${state.attachedMemoryIds.size}/3)",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        attachableMemories.take(12).forEach { mem ->
-                            FilterChip(
-                                selected = mem.id in state.attachedMemoryIds,
-                                onClick = { onToggleMemory(mem.id) },
-                                label = { Text(mem.title.take(28)) }
-                            )
-                        }
-                    }
-                }
-
-                Spacer(Modifier.height(16.dp))
-            }
-        }
+    if (showOptions) {
+        OptimizeOptionsSheet(
+            state = state,
+            frameworks = frameworks,
+            attachableMemories = attachableMemories,
+            customizedCount = customizedControlCount,
+            onSelectFramework = onSelectFramework,
+            onSelectMode = onSelectMode,
+            onSelectIntensity = onSelectIntensity,
+            onSelectTargetProfile = onSelectTargetProfile,
+            onSelectProfile = onSelectProfile,
+            onToggleMemory = onToggleMemory,
+            onRunTool = { action ->
+                showOptions = false
+                action()
+            },
+            onRequestClarify = onRequestClarify,
+            onGenerateVariants = onGenerateVariants,
+            onOptimize = onOptimize,
+            onRunWorkflow = onRunWorkflow,
+            onDismiss = { showOptions = false }
+        )
     }
 
     if (showSaveDialog) {
@@ -1016,9 +735,6 @@ fun StudioScreen(
 
     if (showFullScreenDiff && state.resultText.isNotEmpty()) {
         val originalSource = state.originalDraftBeforeResult.ifBlank { state.draft }
-        val isSensitiveCopy = state.detectedSecrets.isNotEmpty() ||
-            state.lastMaskedPii ||
-            state.attachedMemoryIds.isNotEmpty()
         FullScreenDiffDialog(
             originalText = originalSource,
             optimizedText = state.resultText,
@@ -1029,16 +745,9 @@ fun StudioScreen(
             onCopyOriginal = {
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                 copyToClipboard(context, "Original Prompt", originalSource, isSensitive = isSensitiveCopy)
-                onToast("Copied original draft")
+                onToast("Copied original")
             },
-            onCopyOptimized = {
-                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                copyToClipboard(context, "Optimized Prompt", state.resultText, isSensitive = isSensitiveCopy)
-                onToast(
-                    if (isSensitiveCopy) "Copied privately (clipboard preview hidden)"
-                    else "Copied optimized prompt"
-                )
-            },
+            onCopyOptimized = ::copyResult,
             onAccept = onAcceptResult,
             onRevert = onRevertResult,
             onDismiss = { showFullScreenDiff = false }
@@ -1054,4 +763,290 @@ fun StudioScreen(
             onDismiss = onDismissClarify
         )
     }
+}
+
+@Composable
+private fun NoticeBanner(
+    icon: ImageVector,
+    tint: Color,
+    background: Color,
+    text: String,
+    actionLabel: String? = null,
+    onAction: () -> Unit = {},
+    actionTag: String = "",
+    onDismiss: (() -> Unit)? = null
+) {
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = background,
+        border = BorderStroke(1.dp, tint.copy(alpha = 0.45f))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text = text,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(vertical = 6.dp)
+            )
+            if (actionLabel != null) {
+                TextButton(onClick = onAction, modifier = Modifier.testTag(actionTag)) {
+                    Text(actionLabel, color = tint, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            if (onDismiss != null) {
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Outlined.Clear, contentDescription = "Dismiss", modifier = Modifier.size(18.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ResultAction(icon: ImageVector, label: String, tag: String, onClick: () -> Unit) {
+    TextButton(
+        onClick = onClick,
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+        modifier = Modifier.testTag(tag)
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.height(2.dp))
+            Text(label, style = MaterialTheme.typography.labelMedium)
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun OptimizeOptionsSheet(
+    state: StudioUiState,
+    frameworks: List<PromptFramework>,
+    attachableMemories: List<MemoryEntry>,
+    customizedCount: Int,
+    onSelectFramework: (String) -> Unit,
+    onSelectMode: (String) -> Unit,
+    onSelectIntensity: (OptimizationIntensity) -> Unit,
+    onSelectTargetProfile: (String) -> Unit,
+    onSelectProfile: (String) -> Unit,
+    onToggleMemory: (String) -> Unit,
+    onRunTool: (() -> Unit) -> Unit,
+    onRequestClarify: () -> Unit,
+    onGenerateVariants: () -> Unit,
+    onOptimize: (String?) -> Unit,
+    onRunWorkflow: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val hasDraft = state.draft.isNotBlank() && !state.isOptimizing
+
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .navigationBarsPadding()
+                .padding(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Options", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                if (customizedCount > 0) {
+                    TextButton(
+                        onClick = {
+                            onSelectFramework("auto")
+                            onSelectMode("auto")
+                            onSelectIntensity(OptimizationIntensity.BALANCED)
+                            onSelectTargetProfile("")
+                            onSelectProfile("")
+                            state.attachedMemoryIds.toList().forEach(onToggleMemory)
+                        },
+                        modifier = Modifier.testTag("studio_reset_controls_button")
+                    ) { Text("Reset") }
+                }
+            }
+
+            OptionGroup("How much to change") {
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    OptimizationIntensity.entries.forEachIndexed { idx, level ->
+                        SegmentedButton(
+                            selected = state.selectedIntensity == level,
+                            onClick = { onSelectIntensity(level) },
+                            shape = SegmentedButtonDefaults.itemShape(idx, OptimizationIntensity.entries.size),
+                            modifier = Modifier.testTag("intensity_${level.id}")
+                        ) { Text(level.label) }
+                    }
+                }
+            }
+
+            OptionGroup("Structure") {
+                ChipFlow {
+                    FilterChip(
+                        selected = state.selectedFrameworkId == "auto",
+                        onClick = { onSelectFramework("auto") },
+                        label = { Text("Auto") },
+                        modifier = Modifier.testTag("framework_chip_auto")
+                    )
+                    frameworks.forEach { fw ->
+                        FilterChip(
+                            selected = state.selectedFrameworkId == fw.id,
+                            onClick = { onSelectFramework(fw.id) },
+                            label = { Text(fw.name) },
+                            modifier = Modifier.testTag("framework_chip_${fw.id}")
+                        )
+                    }
+                }
+            }
+
+            OptionGroup("Task") {
+                ChipFlow {
+                    PromptEngine.MODES.forEach { mode ->
+                        FilterChip(
+                            selected = state.selectedModeId == mode.id,
+                            onClick = { onSelectMode(mode.id) },
+                            label = { Text(mode.name) }
+                        )
+                    }
+                }
+            }
+
+            OptionGroup("Written for") {
+                ChipFlow {
+                    FilterChip(
+                        selected = state.selectedTargetProfileId.isEmpty(),
+                        onClick = { onSelectTargetProfile("") },
+                        label = { Text("Any AI") }
+                    )
+                    PromptEngine.TARGET_PROFILES.forEach { target ->
+                        FilterChip(
+                            selected = state.selectedTargetProfileId == target.id,
+                            onClick = { onSelectTargetProfile(target.id) },
+                            label = { Text(target.name) }
+                        )
+                    }
+                }
+            }
+
+            OptionGroup("Instructions") {
+                ChipFlow {
+                    FilterChip(
+                        selected = state.selectedProfileId.isEmpty(),
+                        onClick = { onSelectProfile("") },
+                        label = { Text("None") }
+                    )
+                    PromptEngine.DEFAULT_PROFILES.forEach { profile ->
+                        FilterChip(
+                            selected = state.selectedProfileId == profile.id,
+                            onClick = { onSelectProfile(profile.id) },
+                            label = { Text(profile.name) }
+                        )
+                    }
+                }
+            }
+
+            OptionGroup("Background notes (${state.attachedMemoryIds.size} of 3)") {
+                if (attachableMemories.isEmpty()) {
+                    Text(
+                        text = "Add notes in Settings → Memory to use them here.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    ChipFlow {
+                        attachableMemories.take(12).forEach { mem ->
+                            FilterChip(
+                                selected = mem.id in state.attachedMemoryIds,
+                                onClick = { onToggleMemory(mem.id) },
+                                label = { Text(mem.title.take(28)) }
+                            )
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            OptionGroup("Tools") {
+                if (!hasDraft) {
+                    Text(
+                        text = "Type a prompt first to use these.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                ChipFlow {
+                    AssistChip(
+                        onClick = { onRunTool(onRequestClarify) },
+                        enabled = hasDraft && !state.isLoadingClarify,
+                        leadingIcon = { Icon(Icons.AutoMirrored.Outlined.HelpOutline, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        label = { Text("Ask me questions first") },
+                        modifier = Modifier.testTag("studio_clarify_button")
+                    )
+                    AssistChip(
+                        onClick = { onRunTool(onGenerateVariants) },
+                        enabled = hasDraft && !state.isLoadingVariants,
+                        leadingIcon = { Icon(Icons.Outlined.Layers, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        label = { Text(stringResource(R.string.action_variants)) },
+                        modifier = Modifier.testTag("studio_variants_button")
+                    )
+                    PromptEngine.QUICK_ACTIONS.drop(VISIBLE_QUICK_ACTIONS).forEach { action ->
+                        AssistChip(
+                            onClick = { onRunTool { onOptimize(action.id) } },
+                            enabled = hasDraft,
+                            label = { Text(action.label) }
+                        )
+                    }
+                }
+            }
+
+            OptionGroup("Multi-step") {
+                ChipFlow {
+                    PromptEngine.DEFAULT_WORKFLOWS.forEach { wf ->
+                        AssistChip(
+                            onClick = { onRunTool { onRunWorkflow(wf.id) } },
+                            enabled = hasDraft,
+                            leadingIcon = { Icon(Icons.Outlined.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            label = { Text("${wf.name} · ${wf.steps.size} steps") },
+                            modifier = Modifier.testTag("workflow_${wf.id}")
+                        )
+                    }
+                }
+            }
+
+            Button(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp),
+                shape = MaterialTheme.shapes.medium
+            ) { Text("Done") }
+        }
+    }
+}
+
+@Composable
+private fun OptionGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+        content()
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ChipFlow(content: @Composable () -> Unit) {
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) { content() }
 }

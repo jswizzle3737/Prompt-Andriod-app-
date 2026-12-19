@@ -27,6 +27,9 @@ import com.example.domain.SmartShareDetector
 import com.example.domain.StarterPromptPack
 import com.example.domain.StarterPromptTemplate
 import com.example.domain.TraitResult
+import com.example.ui.theme.ColorMode
+import com.example.ui.theme.findPalette
+import com.example.ui.theme.legacyThemeIsDark
 import com.example.model.AppSettings
 import com.example.model.BackupConflictStrategy
 import com.example.model.EmailStylePreset
@@ -231,7 +234,7 @@ class AppViewModel(
                 ?.ifBlank { null }
                 ?: repository.loadDraft(KEY_TEMPLATE_VARS)
             if (rawVars.isNotBlank()) {
-                runCatching {
+                val _ = runCatching {
                     _templateVarDrafts.value = json.decodeFromString<Map<String, Map<String, String>>>(rawVars)
                 }
             }
@@ -291,7 +294,8 @@ class AppViewModel(
     fun handleIncomingShare(text: String, subject: String = "") {
         val cleaned = text.trim()
         if (cleaned.isEmpty()) return
-        val looksEmail = SmartShareDetector.looksLikeEmail(cleaned, subject)
+        // Email is opt-in (Settings → Features); while it's off every share lands in Optimize.
+        val looksEmail = settings.value.emailEnabled && SmartShareDetector.looksLikeEmail(cleaned, subject)
         _smartShareBanner.value = SmartShareBanner(
             text = cleaned,
             subject = subject.trim(),
@@ -303,11 +307,11 @@ class AppViewModel(
             } else cleaned
             updateEmailIncoming(formatted)
             _pendingNavRoute.value = ROUTE_EMAIL
-            showToast("Email detected · opened in Email Replies Studio")
+            showToast("Email detected, opened in Email")
         } else {
             updateDraft(cleaned)
             _pendingNavRoute.value = ROUTE_STUDIO
-            showToast("Loaded shared text into Optimizer Studio")
+            showToast("Shared text added to Optimize")
         }
     }
 
@@ -401,8 +405,13 @@ class AppViewModel(
         _studio.update { it.copy(statusNotice = "Recognized credentials redacted locally.") }
     }
 
+    private var clearedStudioSnapshot: StudioUiState? = null
+
+    /** Clears the draft and result; [undoClearStudio] restores them until the next clear. */
     fun clearStudio() {
         cancelStudioStream()
+        val current = _studio.value
+        if (current.draft.isNotEmpty() || current.resultText.isNotEmpty()) clearedStudioSnapshot = current
         savedStateHandle[KEY_STUDIO_DRAFT] = ""
         viewModelScope.launch { repository.saveDraft(KEY_STUDIO_DRAFT, "") }
         _studio.update {
@@ -428,6 +437,14 @@ class AppViewModel(
                 errorMessage = null
             )
         }
+    }
+
+    fun undoClearStudio() {
+        val snapshot = clearedStudioSnapshot ?: return
+        clearedStudioSnapshot = null
+        savedStateHandle[KEY_STUDIO_DRAFT] = snapshot.draft
+        viewModelScope.launch { repository.saveDraft(KEY_STUDIO_DRAFT, snapshot.draft) }
+        _studio.value = snapshot.copy(isOptimizing = false, isStreaming = false)
     }
 
     fun selectFramework(id: String) {
@@ -467,7 +484,7 @@ class AppViewModel(
                 diffStats = null,
                 sideBySideRows = emptyList(),
                 diffViewMode = DiffViewMode.FINAL,
-                statusNotice = "Accepted rewrite as your active draft."
+                statusNotice = "Moved into your prompt so you can keep editing."
             )
         }
         showToast("Accepted rewrite into draft")
@@ -534,7 +551,7 @@ class AppViewModel(
 
     fun loadTextIntoStudio(text: String) {
         updateDraft(text)
-        showToast("Loaded into Optimizer Studio")
+        showToast("Added to Optimize")
     }
 
     fun cancelStudioStream() {
@@ -621,7 +638,7 @@ class AppViewModel(
                     canFallbackOffline = false,
                     pendingFallbackQuickActionId = quickActionId,
                     statusNotice = if (!currentSettings.maskPiiBeforeSending) {
-                        "Warning: PII masking is OFF for this live request."
+                        "Privacy filter is off for this request."
                     } else null
                 )
             }
@@ -761,7 +778,7 @@ class AppViewModel(
         }
 
         if (saveHistory) {
-            val histEntry = repository.recordHistory(
+            repository.recordHistory(
                 original = originalDraft,
                 optimized = outputText,
                 frameworkId = resolvedFw.id,
@@ -864,12 +881,13 @@ class AppViewModel(
     }
 
     // --- Project Memory (Local Room FTS4) ---
-    fun createProject(name: String, onError: (String) -> Unit) {
+    fun createProject(name: String, onSuccess: () -> Unit, onError: (String) -> Unit) {
         viewModelScope.launch {
             repository.createMemoryProject(name)
                 .onSuccess { proj ->
                     _memoryProjectFilter.value = proj.id
                     showToast("Project \"${proj.name}\" created")
+                    onSuccess()
                 }
                 .onFailure { onError(it.message ?: "Could not create project") }
         }
@@ -886,11 +904,20 @@ class AppViewModel(
         }
     }
 
-    fun addMemory(projectId: String, title: String, text: String, type: String, isPrivate: Boolean, onError: (String) -> Unit) {
+    fun addMemory(
+        projectId: String,
+        title: String,
+        text: String,
+        type: String,
+        isPrivate: Boolean,
+        onSuccess: () -> Unit,
+        onError: (String) -> Unit
+    ) {
         viewModelScope.launch {
             repository.addMemoryEntry(projectId, title, text, type, isPrivate)
                 .onSuccess {
                     showToast("Memory entry saved locally")
+                    onSuccess()
                 }
                 .onFailure { onError(it.message ?: "Could not save memory") }
         }
@@ -1054,7 +1081,7 @@ class AppViewModel(
                     canFallbackOffline = false,
                     pendingFallbackTask = task,
                     statusNotice = if (!currentSettings.maskPiiBeforeSending) {
-                        "Warning: PII masking is OFF for this live email request."
+                        "Privacy filter is off for this request."
                     } else "Streaming via ${engine.label}…"
                 )
             }
@@ -1086,7 +1113,7 @@ class AppViewModel(
                                     lastMaskedPii = event.maskedPii,
                                     canFallbackOffline = false,
                                     statusNotice = "Generated via ${engine.label} (${preset.name} style)" +
-                                        if (event.maskedPii) " · PII masked & restored" else ""
+                                        if (event.maskedPii) " · personal details hidden and restored" else ""
                                 )
                             }
                         }
@@ -1153,10 +1180,42 @@ class AppViewModel(
 
     // --- Settings, Hardware Key Vault & SAF Backup ---
     fun setTheme(themeId: String) {
-        viewModelScope.launch { repository.updateSettings { it.copy(themeId = themeId) } }
+        viewModelScope.launch {
+            repository.updateSettings { s ->
+                // A pre-v6 theme carried its own light/dark; keep that look when the user first picks a new palette.
+                val legacyDark = legacyThemeIsDark(s.themeId)
+                val mode = if (legacyDark != null && s.colorMode == ColorMode.SYSTEM.id) {
+                    if (legacyDark) ColorMode.DARK.id else ColorMode.LIGHT.id
+                } else s.colorMode
+                s.copy(themeId = themeId, colorMode = mode)
+            }
+        }
+    }
+
+    fun setColorMode(modeId: String) {
+        viewModelScope.launch {
+            repository.updateSettings { it.copy(colorMode = modeId, themeId = findPalette(it.themeId).id) }
+        }
+    }
+
+    fun setFontStyle(styleId: String) {
+        viewModelScope.launch { repository.updateSettings { it.copy(fontStyleId = styleId) } }
+    }
+
+    fun setFontScale(scale: Float) {
+        viewModelScope.launch { repository.updateSettings { it.copy(fontScale = scale) } }
+    }
+
+    fun setCompactSpacing(enabled: Boolean) {
+        viewModelScope.launch { repository.updateSettings { it.copy(compactSpacing = enabled) } }
+    }
+
+    fun setEmailEnabled(enabled: Boolean) {
+        viewModelScope.launch { repository.updateSettings { it.copy(emailEnabled = enabled) } }
     }
 
     fun setEngine(engine: EngineType) {
+        _connectionTestStatus.value = null
         viewModelScope.launch { repository.updateSettings { it.copy(engineId = engine.id) } }
     }
 
@@ -1172,12 +1231,14 @@ class AppViewModel(
         viewModelScope.launch { repository.updateSettings { it.copy(securePrivateMemoryScreen = enabled) } }
     }
 
+    suspend fun needsOnboarding(): Boolean = !repository.getCurrentSettings().hasCompletedOnboarding
+
     fun completeOnboarding() {
         viewModelScope.launch { repository.updateSettings { it.copy(hasCompletedOnboarding = true) } }
     }
 
     fun openRouteFromShortcut(route: String) {
-        _pendingNavRoute.value = route
+        _pendingNavRoute.value = if (route == ROUTE_EMAIL && !settings.value.emailEnabled) ROUTE_STUDIO else route
     }
 
     fun appendDictatedStudioDraft(spoken: String) {
@@ -1202,13 +1263,50 @@ class AppViewModel(
             return
         }
 
+        val currentSettings = settings.value
+        val engine = EngineType.fromId(currentSettings.engineId)
+
         viewModelScope.launch {
             _studio.update { it.copy(isLoadingClarify = true, errorMessage = null) }
             try {
-                val questions = withContext(Dispatchers.Default) {
-                    PromptCoachingEngine.generateOfflineClarifyingQuestions(trimmed)
+                var liveQuestions: List<ClarifyingQuestion> = emptyList()
+                var fallbackNote: String? = null
+                if (engine != EngineType.OFFLINE) {
+                    val (sys, user) = PromptCoachingEngine.buildLiveClarifyPrompts(trimmed)
+                    val keys = repository.getApiKeys()
+                    when (val res = providerClient.generateOnce(
+                        engine = engine,
+                        settings = currentSettings.provider,
+                        apiKeys = keys,
+                        systemPrompt = sys,
+                        userMessage = user,
+                        maskPii = currentSettings.maskPiiBeforeSending
+                    )) {
+                        is ProviderResult.Success -> {
+                            liveQuestions = PromptCoachingEngine.parseClarifyingQuestionsJson(res.text)
+                            if (liveQuestions.isEmpty()) {
+                                fallbackNote = "Used local clarifying questions."
+                            }
+                        }
+                        is ProviderResult.Error -> {
+                            fallbackNote = "${engine.label} unavailable — using local clarifying questions."
+                        }
+                    }
                 }
-                _studio.update { it.copy(isLoadingClarify = false, clarifyingQuestions = questions) }
+                val questions = if (liveQuestions.isNotEmpty()) {
+                    liveQuestions
+                } else {
+                    withContext(Dispatchers.Default) {
+                        PromptCoachingEngine.generateOfflineClarifyingQuestions(trimmed)
+                    }
+                }
+                _studio.update {
+                    it.copy(
+                        isLoadingClarify = false,
+                        clarifyingQuestions = questions,
+                        statusNotice = fallbackNote ?: it.statusNotice
+                    )
+                }
             } catch (ce: CancellationException) {
                 throw ce
             } catch (e: Exception) {
@@ -1280,8 +1378,34 @@ class AppViewModel(
         viewModelScope.launch {
             _studio.update { it.copy(isLoadingVariants = true, errorMessage = null) }
             try {
-                val (rawVariants, modelLabel) = withContext(Dispatchers.Default) {
-                    PromptCoachingEngine.generateOfflineVariants(request, frameworks.value) to "Offline Templates"
+                var liveVariants: List<com.example.domain.PromptVariantDraft> = emptyList()
+                var liveError: String? = null
+                if (engine != EngineType.OFFLINE) {
+                    val (sys, user) = PromptCoachingEngine.buildLiveVariantsPrompts(request)
+                    val keys = repository.getApiKeys()
+                    when (val res = providerClient.generateOnce(
+                        engine = engine,
+                        settings = currentSettings.provider,
+                        apiKeys = keys,
+                        systemPrompt = sys,
+                        userMessage = user,
+                        maskPii = currentSettings.maskPiiBeforeSending
+                    )) {
+                        is ProviderResult.Success -> {
+                            liveVariants = PromptCoachingEngine.parseVariantsJson(res.text)
+                            if (liveVariants.isEmpty()) liveError = "Could not parse live variants"
+                        }
+                        is ProviderResult.Error -> {
+                            liveError = res.message
+                        }
+                    }
+                }
+                val (rawVariants, modelLabel) = if (liveVariants.isNotEmpty()) {
+                    liveVariants to engine.label
+                } else {
+                    withContext(Dispatchers.Default) {
+                        PromptCoachingEngine.generateOfflineVariants(request, frameworks.value) to "Offline Templates"
+                    }
                 }
                 val options = withContext(Dispatchers.Default) {
                     rawVariants.map { v ->
@@ -1299,7 +1423,11 @@ class AppViewModel(
                     it.copy(
                         isLoadingVariants = false,
                         variants = options,
-                        statusNotice = "Generated ${options.size} competing variants via $modelLabel."
+                        statusNotice = if (liveError != null) {
+                            "${engine.label} unavailable ($liveError). Showing offline variants."
+                        } else {
+                            "Generated ${options.size} competing variants via $modelLabel."
+                        }
                     )
                 }
             } catch (ce: CancellationException) {
@@ -1330,7 +1458,12 @@ class AppViewModel(
 
     fun applyVariant(variant: PromptVariantOption) {
         val orig = _studio.value.originalDraftBeforeResult.ifBlank { _studio.value.draft }
-        val resolvedFw = frameworks.value.find { it.id == "costar" } ?: frameworks.value.first()
+        val targetFwId = when (variant.id) {
+            "concise" -> "concise"
+            "reasoning" -> "chain-of-thought"
+            else -> "create"
+        }
+        val resolvedFw = frameworks.value.find { it.id == targetFwId } ?: frameworks.value.first()
         viewModelScope.launch {
             finalizeStudioResult(
                 originalDraft = orig,
@@ -1392,10 +1525,11 @@ class AppViewModel(
     }
 
     fun saveProviderAndKeys(provider: ProviderSettings, keys: ProviderApiKeys) {
+        _connectionTestStatus.value = null
         viewModelScope.launch {
             repository.updateSettings { it.copy(provider = provider) }
             repository.saveApiKeys(keys)
-            showToast("Saved provider settings & encrypted keys in Android Keystore")
+            showToast("Saved. Keys are encrypted on this phone.")
         }
     }
 
@@ -1426,7 +1560,7 @@ class AppViewModel(
     fun resetDefaultFrameworks() {
         viewModelScope.launch {
             repository.resetFrameworks()
-            showToast("Default frameworks restored")
+            showToast("Default structures restored")
         }
     }
 

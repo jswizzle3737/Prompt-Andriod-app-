@@ -174,7 +174,7 @@ fun PromptAnalyticsDialog(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Icon(Icons.Outlined.Insights, contentDescription = null, tint = primaryColor, modifier = Modifier.size(22.dp))
-                Text("Quality & Usage Insights", style = MaterialTheme.typography.titleLarge)
+                Text("Your stats", style = MaterialTheme.typography.titleLarge)
             }
         },
         text = {
@@ -285,7 +285,7 @@ fun PromptAnalyticsDialog(
                     }
                 } else {
                     Text(
-                        text = "Optimize a few prompts to unlock score trend charts and framework insights.",
+                        text = "Optimize a few prompts to see how they improve over time.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -293,7 +293,7 @@ fun PromptAnalyticsDialog(
 
                 HorizontalDivider(color = gridColor)
                 Text(
-                    text = "Saved library: ${summary.libraryCount} prompts · Project Memory: ${summary.memoryCount} notes",
+                    text = "Saved: ${summary.libraryCount} prompts · Memory: ${summary.memoryCount} notes",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -363,18 +363,18 @@ fun OnboardingGuideDialog(
             ) {
                 GuideRow(
                     icon = Icons.Outlined.Bolt,
-                    title = "Instant Offline + 5 Live AI Providers",
-                    body = "Start optimizing immediately with built-in offline templates—no account needed. Add your own key for FreeLLMAPI, OpenRouter, Gemini, OpenAI, or Claude in Settings anytime, encrypted with Android Keystore."
+                    title = "Works offline or online",
+                    body = "Works right away offline, no account needed. To use an online AI like Claude, Gemini or OpenAI, add its key in Settings. Keys stay encrypted on this phone."
                 )
                 GuideRow(
                     icon = Icons.Outlined.TouchApp,
-                    title = "Optimize in Any App",
+                    title = "Use it in any app",
                     body = "Highlight text in Gmail, Claude, ChatGPT, or Gemini and tap \"Optimize / Reply\" in the text-selection menu to rewrite in place."
                 )
                 GuideRow(
                     icon = Icons.Outlined.Share,
-                    title = "Quick Settings Tile & Smart Share",
-                    body = "Add the \"Prompt Library\" tile to your Quick Settings shade for instant copy, share emails directly to switch modes, or long-press the app icon for Studio and Email shortcuts."
+                    title = "Widget and shortcuts",
+                    body = "Add the home screen widget for one-tap saved prompts, or the Quick Settings tile. You can also share text from any app straight into PromptOptimizer."
                 )
                 OutlinedButton(
                     onClick = {
@@ -387,7 +387,7 @@ fun OnboardingGuideDialog(
                 ) {
                     Icon(Icons.Outlined.LibraryAdd, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Browse Starter Prompt Packs")
+                    Text("Browse starter prompts")
                 }
             }
         },

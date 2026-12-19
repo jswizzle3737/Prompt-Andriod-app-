@@ -191,6 +191,16 @@ data class ProviderApiKeys(
     override fun toString(): String = "ProviderApiKeys(redacted)"
 }
 
+/** Swaps old defaults that providers retired for today's defaults, so saved settings keep working. */
+fun ProviderSettings.withRetiredModelsReplaced(): ProviderSettings {
+    val d = ProviderSettings()
+    return copy(
+        anthropicModel = if (anthropicModel == "claude-3-5-sonnet-20241022") d.anthropicModel else anthropicModel,
+        openAiModel = if (openAiModel == "gpt-4o-mini") d.openAiModel else openAiModel,
+        geminiModel = if (geminiModel == "gemini-2.5-flash") d.geminiModel else geminiModel
+    )
+}
+
 /**
  * Non-secret provider routing settings safe for DataStore preferences.
  */
@@ -198,16 +208,21 @@ data class ProviderApiKeys(
 data class ProviderSettings(
     val freeLlmApiUrl: String = "http://127.0.0.1:31415",
     val freeLlmApiModel: String = "auto",
-    val openAiModel: String = "gpt-4o-mini",
-    val anthropicModel: String = "claude-3-5-sonnet-latest",
-    val geminiModel: String = "gemini-2.5-flash",
+    val openAiModel: String = "gpt-6-luna",
+    val anthropicModel: String = "claude-opus-5-5",
+    val geminiModel: String = "gemini-3.5-flash-lite",
     val openRouterModel: String = "openrouter/auto",
     val timeoutSeconds: Int = 45
 )
 
 @Serializable
 data class AppSettings(
-    val themeId: String = "dark",
+    val themeId: String = "ink",
+    val colorMode: String = "system",
+    val fontStyleId: String = "sans",
+    val fontScale: Float = 1.0f,
+    val compactSpacing: Boolean = false,
+    val emailEnabled: Boolean = false,
     val engineId: String = EngineType.OFFLINE.id,
     val defaultFrameworkId: String = "auto",
     val modeId: String = "auto",

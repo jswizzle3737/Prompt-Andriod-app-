@@ -64,6 +64,7 @@ import com.example.model.MemoryEntry
 import com.example.model.MemoryProject
 import com.example.ui.components.SecureWindowEffect
 import com.example.ui.theme.LocalExtendedColors
+import com.example.ui.theme.LocalSpacing
 
 private val MEMORY_TYPES = listOf(
     "Note", "Instruction", "Preference", "Decision", "Task",
@@ -81,9 +82,9 @@ fun MemoryScreen(
     secureScreenEnabled: Boolean,
     onSelectProject: (String) -> Unit,
     onSearchChange: (String) -> Unit,
-    onCreateProject: (String, onError: (String) -> Unit) -> Unit,
+    onCreateProject: (String, onSuccess: () -> Unit, onError: (String) -> Unit) -> Unit,
     onDeleteProject: (String) -> Unit,
-    onAddMemory: (projectId: String, title: String, text: String, type: String, isPrivate: Boolean, onError: (String) -> Unit) -> Unit,
+    onAddMemory: (projectId: String, title: String, text: String, type: String, isPrivate: Boolean, onSuccess: () -> Unit, onError: (String) -> Unit) -> Unit,
     onTogglePrivacy: (String) -> Unit,
     onToggleAttach: (String) -> Unit,
     onDeleteMemory: (String) -> Unit
@@ -94,6 +95,8 @@ fun MemoryScreen(
     val ext = LocalExtendedColors.current
     var showNewProjectDialog by remember { mutableStateOf(false) }
     var showNewMemoryDialog by remember { mutableStateOf(false) }
+    var deletingProject by remember { mutableStateOf<MemoryProject?>(null) }
+    var deletingMemory by remember { mutableStateOf<MemoryEntry?>(null) }
 
     LaunchedEffect(projects, selectedProjectId) {
         if (selectedProjectId.isEmpty() || projects.none { it.id == selectedProjectId }) {
@@ -111,7 +114,7 @@ fun MemoryScreen(
             modifier = Modifier
                 .widthIn(max = 720.dp)
                 .fillMaxSize()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(horizontal = LocalSpacing.current.screen, vertical = LocalSpacing.current.gap),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
@@ -123,7 +126,7 @@ fun MemoryScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text("Project Memory", style = MaterialTheme.typography.titleMedium)
+                    Text("Projects", style = MaterialTheme.typography.titleMedium)
                     if (secureScreenEnabled) {
                         Surface(
                             shape = RoundedCornerShape(999.dp),
@@ -213,13 +216,18 @@ fun MemoryScreen(
                         value = searchQuery,
                         onValueChange = onSearchChange,
                         leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-                        placeholder = { Text("Instant FTS search project notes…") },
+                        placeholder = { Text("Search notes") },
                         singleLine = true,
                         modifier = Modifier
                             .weight(1f)
                             .testTag("memory_search_input")
                     )
-                    IconButton(onClick = { onDeleteProject(selectedProjectId) }) {
+                    IconButton(
+                        onClick = {
+                            deletingProject = projects.find { it.id == selectedProjectId }
+                        },
+                        modifier = Modifier.testTag("delete_memory_project_button")
+                    ) {
                         Icon(
                             Icons.Outlined.DeleteOutline,
                             contentDescription = "Delete selected project",
@@ -233,7 +241,7 @@ fun MemoryScreen(
                     color = ext.accentSoft
                 ) {
                     Text(
-                        text = "New entries start Private. Unlock an entry to attach it as context in Studio (${attachedMemoryIds.size}/3 attached).",
+                        text = "New notes start private. Unlock a note to add it to prompts (${attachedMemoryIds.size} of 3 added).",
                         style = MaterialTheme.typography.bodySmall,
                         color = ext.accentFg,
                         modifier = Modifier.padding(10.dp)
@@ -335,11 +343,11 @@ fun MemoryScreen(
                                             TextButton(onClick = { onToggleAttach(entry.id) }) {
                                                 Icon(Icons.Default.AttachFile, contentDescription = null, modifier = Modifier.size(16.dp))
                                                 Spacer(Modifier.width(4.dp))
-                                                Text(if (isAttached) "Attached to Studio" else "Attach to Studio")
+                                                Text(if (isAttached) "Added to prompt" else "Add to prompt")
                                             }
                                         }
 
-                                        IconButton(onClick = { onDeleteMemory(entry.id) }) {
+                                        IconButton(onClick = { deletingMemory = entry }) {
                                             Icon(
                                                 Icons.Outlined.DeleteOutline,
                                                 contentDescription = "Delete memory entry",
@@ -374,8 +382,9 @@ fun MemoryScreen(
     if (showNewProjectDialog) {
         var name by remember { mutableStateOf("") }
         var error by remember { mutableStateOf<String?>(null) }
+        var isSubmitting by remember { mutableStateOf(false) }
         AlertDialog(
-            onDismissRequest = { showNewProjectDialog = false },
+            onDismissRequest = { if (!isSubmitting) showNewProjectDialog = false },
             title = { Text("New Memory Project") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -391,13 +400,29 @@ fun MemoryScreen(
                 }
             },
             confirmButton = {
-                Button(onClick = {
-                    onCreateProject(name) { err -> error = err }
-                    if (name.isNotBlank()) showNewProjectDialog = false
-                }) { Text("Create") }
+                Button(
+                    enabled = !isSubmitting,
+                    onClick = {
+                        isSubmitting = true
+                        onCreateProject(
+                            name,
+                            {
+                                isSubmitting = false
+                                showNewProjectDialog = false
+                            },
+                            { err ->
+                                isSubmitting = false
+                                error = err
+                            }
+                        )
+                    }
+                ) { Text("Create") }
             },
             dismissButton = {
-                TextButton(onClick = { showNewProjectDialog = false }) { Text("Cancel") }
+                TextButton(
+                    enabled = !isSubmitting,
+                    onClick = { showNewProjectDialog = false }
+                ) { Text("Cancel") }
             }
         )
     }
@@ -408,10 +433,11 @@ fun MemoryScreen(
         var type by remember { mutableStateOf("Note") }
         var isPrivate by remember { mutableStateOf(true) }
         var error by remember { mutableStateOf<String?>(null) }
+        var isSubmitting by remember { mutableStateOf(false) }
 
         AlertDialog(
-            onDismissRequest = { showNewMemoryDialog = false },
-            title = { Text("Add Project Memory") },
+            onDismissRequest = { if (!isSubmitting) showNewMemoryDialog = false },
+            title = { Text("New note") },
             text = {
                 Column(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -455,15 +481,86 @@ fun MemoryScreen(
                 }
             },
             confirmButton = {
-                Button(onClick = {
-                    onAddMemory(selectedProjectId, title, text, type, isPrivate) { err -> error = err }
-                    if (title.isNotBlank() && text.isNotBlank() && error == null) {
-                        showNewMemoryDialog = false
+                Button(
+                    enabled = !isSubmitting,
+                    onClick = {
+                        isSubmitting = true
+                        onAddMemory(
+                            selectedProjectId,
+                            title,
+                            text,
+                            type,
+                            isPrivate,
+                            {
+                                isSubmitting = false
+                                showNewMemoryDialog = false
+                            },
+                            { err ->
+                                isSubmitting = false
+                                error = err
+                            }
+                        )
                     }
-                }) { Text("Save") }
+                ) { Text("Save") }
             },
             dismissButton = {
-                TextButton(onClick = { showNewMemoryDialog = false }) { Text("Cancel") }
+                TextButton(
+                    enabled = !isSubmitting,
+                    onClick = { showNewMemoryDialog = false }
+                ) { Text("Cancel") }
+            }
+        )
+    }
+
+    deletingProject?.let { proj ->
+        val noteCount = allMemories.count { it.projectId == proj.id }
+        AlertDialog(
+            onDismissRequest = { deletingProject = null },
+            title = { Text("Delete \"${proj.name}\"?") },
+            text = {
+                Text(
+                    text = if (noteCount > 0) {
+                        "This permanently deletes the project and all $noteCount note${if (noteCount == 1) "" else "s"} inside it."
+                    } else {
+                        "This permanently deletes this empty memory project."
+                    },
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteProject(proj.id)
+                        deletingProject = null
+                    }
+                ) { Text("Delete Project") }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingProject = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    deletingMemory?.let { entry ->
+        AlertDialog(
+            onDismissRequest = { deletingMemory = null },
+            title = { Text("Delete memory note?") },
+            text = {
+                Text(
+                    text = "Remove \"${entry.title}\" permanently from this project?",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteMemory(entry.id)
+                        deletingMemory = null
+                    }
+                ) { Text("Delete") }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingMemory = null }) { Text("Cancel") }
             }
         )
     }

@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import androidx.room.withTransaction
 import com.example.data.db.DraftSnapshotEntity
 import com.example.data.db.EmailStyleEntity
 import com.example.data.db.FrameworkEntity
@@ -19,6 +20,7 @@ import com.example.domain.PromptEngine
 import com.example.domain.SecretsGuard
 import com.example.model.AppSettings
 import com.example.model.BackupConflictStrategy
+import com.example.model.withRetiredModelsReplaced
 import com.example.model.EmailStylePreset
 import com.example.model.EmailStyleSample
 import com.example.model.HistoryEntry
@@ -28,6 +30,7 @@ import com.example.model.MemoryProject
 import com.example.model.PromptFramework
 import com.example.model.ProviderApiKeys
 import com.example.security.SecureKeyVault
+import com.example.widget.PromptHomeWidgetProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -91,6 +94,10 @@ class PromptRepository(private val context: Context) {
 
     suspend fun initialize() = withContext(Dispatchers.IO) {
         migrateLegacyPlaintextKeysIfNeeded()
+        val provider = getCurrentSettings().provider
+        if (provider.withRetiredModelsReplaced() != provider) {
+            updateSettings { it.copy(provider = it.provider.withRetiredModelsReplaced()) }
+        }
         _apiKeys.value = vault.loadKeys()
         migrateLegacyJsonFilesIfNeeded()
 
@@ -105,7 +112,7 @@ class PromptRepository(private val context: Context) {
 
     private suspend fun migrateLegacyPlaintextKeysIfNeeded() {
         val raw = context.dataStore.data.first()[settingsKey] ?: return
-        runCatching {
+        val _ = runCatching {
             val root = json.parseToJsonElement(raw).jsonObject
             val prov = root["provider"]?.jsonObject ?: return
             val legacyFree = prov["freeLlmApiKey"]?.jsonPrimitive?.contentOrNull.orEmpty()
@@ -135,7 +142,7 @@ class PromptRepository(private val context: Context) {
     private suspend fun migrateLegacyJsonFilesIfNeeded() {
         val legacyDir = File(context.filesDir, "prompt_optimizer")
         if (!legacyDir.exists()) return
-        runCatching {
+        val _ = runCatching {
             File(legacyDir, "library.json").takeIf { it.exists() }?.let { f ->
                 val list = json.decodeFromString<List<LibraryEntry>>(f.readText())
                 list.forEach { db.libraryDao().insert(it.toEntity()) }
@@ -274,6 +281,7 @@ class PromptRepository(private val context: Context) {
             updatedAt = now
         )
         db.libraryDao().insert(entry.toEntity())
+        PromptHomeWidgetProvider.requestUpdate(context)
         entry
     }
 
@@ -288,6 +296,7 @@ class PromptRepository(private val context: Context) {
                 updatedAt = System.currentTimeMillis()
             )
             db.libraryDao().insert(updated)
+            PromptHomeWidgetProvider.requestUpdate(context)
         }
 
     suspend fun toggleFavoriteLibraryEntry(id: String) = withContext(Dispatchers.IO) {
@@ -297,10 +306,12 @@ class PromptRepository(private val context: Context) {
         val nextLabels = if (hasFav) labels.filterNot { it.equals("Favorite", ignoreCase = true) }
         else listOf("Favorite") + labels
         db.libraryDao().insert(existing.copy(labelsText = nextLabels.take(10).joinToString(", "), updatedAt = System.currentTimeMillis()))
+        PromptHomeWidgetProvider.requestUpdate(context)
     }
 
     suspend fun deleteLibraryEntry(id: String) = withContext(Dispatchers.IO) {
         db.libraryDao().deleteById(id)
+        PromptHomeWidgetProvider.requestUpdate(context)
     }
 
     // --- Project Memory CRUD ---
@@ -423,6 +434,8 @@ class PromptRepository(private val context: Context) {
         passphrase: String? = null
     ): ImportSummary = withContext(Dispatchers.IO) {
         val bundle = BackupManager.parseBundle(rawText, vault, passphrase)
+        // One transaction: a failure mid-import rolls back instead of leaving half a backup applied.
+        val summary = db.withTransaction {
         var libCount = 0
         var projCount = 0
         var memCount = 0
@@ -463,7 +476,8 @@ class PromptRepository(private val context: Context) {
             val existing = existingMems[mem.id]
             val targetId = BackupManager.resolveConflictId(mem.id, existing != null, strategy)
             val resolvedProject = projectIdMap[mem.projectId] ?: mem.projectId
-            if (targetId == null || resolvedProject.isBlank()) {
+            // A memory whose project exists nowhere would be saved but never shown.
+            if (targetId == null || resolvedProject !in existingProjIds && resolvedProject !in projectIdMap.values) {
                 skipped++
             } else {
                 val entity = mem.copy(id = targetId, projectId = resolvedProject)
@@ -509,6 +523,11 @@ class PromptRepository(private val context: Context) {
         }
 
         ImportSummary(libCount, projCount, memCount, fwCount, styleCount, histCount, skipped)
+        }
+        if (summary.libraryImported > 0) {
+            PromptHomeWidgetProvider.requestUpdate(context)
+        }
+        summary
     }
 
     // --- Entity Mappers ---

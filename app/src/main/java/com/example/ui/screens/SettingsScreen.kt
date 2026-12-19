@@ -27,16 +27,19 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.outlined.Clear
 import androidx.compose.material.icons.outlined.CloudQueue
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.HelpOutline
+import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Upload
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.material3.AlertDialog
@@ -55,6 +58,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.foundation.text.input.TextObfuscationMode
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import androidx.compose.material3.OutlinedSecureTextField
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -67,7 +77,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.data.ImportSummary
 import com.example.model.AppSettings
@@ -76,9 +85,31 @@ import com.example.model.EngineType
 import com.example.model.PromptFramework
 import com.example.model.ProviderApiKeys
 import com.example.model.ProviderSettings
-import com.example.ui.components.ThemeSwatchDots
 import com.example.ui.theme.LocalExtendedColors
-import com.example.ui.theme.PROMPT_THEMES
+import com.example.BuildConfig
+import com.example.ui.theme.ColorMode
+import com.example.ui.theme.FONT_SCALE_STEPS
+import com.example.ui.theme.LocalSpacing
+import com.example.ui.theme.PROMPT_PALETTES
+import com.example.ui.theme.PromptThemeSpec
+import com.example.ui.theme.ThemeFontStyle
+import com.example.ui.theme.legacyThemeIsDark
+import com.example.ui.theme.resolveThemeSpec
+import androidx.compose.foundation.border
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Slider
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -94,7 +125,16 @@ fun SettingsScreen(
     apiKeys: ProviderApiKeys,
     frameworks: List<PromptFramework>,
     connectionTestStatus: String?,
+    memoryProjectCount: Int,
+    memoryNoteCount: Int,
     onSelectTheme: (String) -> Unit,
+    onSelectColorMode: (String) -> Unit,
+    onSelectFontStyle: (String) -> Unit,
+    onSelectFontScale: (Float) -> Unit,
+    onToggleCompactSpacing: (Boolean) -> Unit,
+    onToggleEmail: (Boolean) -> Unit,
+    onOpenMemory: () -> Unit,
+    onOpenStarterPacks: () -> Unit,
     onSelectEngine: (EngineType) -> Unit,
     onSaveProviderAndKeys: (ProviderSettings, ProviderApiKeys) -> Unit,
     onTestConnection: (EngineType, ProviderSettings, ProviderApiKeys) -> Unit,
@@ -120,12 +160,17 @@ fun SettingsScreen(
     var providerDraft by remember { mutableStateOf(settings.provider) }
     var keysDraft by remember { mutableStateOf(apiKeys) }
     var showAddFrameworkDialog by remember { mutableStateOf(false) }
+    var showClearHistoryConfirm by remember { mutableStateOf(false) }
+    var showModelField by remember { mutableStateOf(false) }
+    var showFrameworks by remember { mutableStateOf(false) }
+    val spacing = LocalSpacing.current
 
     // SAF Backup Export/Import Dialog States
     var showExportDialog by remember { mutableStateOf(false) }
     var pendingExportPassphrase by remember { mutableStateOf("") }
     var pendingImportRaw by remember { mutableStateOf<String?>(null) }
     var pendingImportEncrypted by remember { mutableStateOf(false) }
+
 
     LaunchedEffect(settings.provider) { providerDraft = settings.provider }
     LaunchedEffect(apiKeys) { keysDraft = apiKeys }
@@ -134,18 +179,19 @@ fun SettingsScreen(
     val createBackupLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
+        val passphraseToUse = pendingExportPassphrase
+        pendingExportPassphrase = ""
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
             runCatching {
-                val payload = onExportBackupJson(pendingExportPassphrase.ifBlank { null })
+                val payload = onExportBackupJson(passphraseToUse.ifBlank { null })
                 withContext(Dispatchers.IO) {
                     context.contentResolver.openOutputStream(uri)?.use { out ->
                         out.write(payload.toByteArray(Charsets.UTF_8))
                     } ?: error("Unable to open destination file.")
                 }
             }.onSuccess {
-                val encNote = if (pendingExportPassphrase.isNotBlank()) " (passphrase-encrypted)" else ""
-                pendingExportPassphrase = ""
+                val encNote = if (passphraseToUse.isNotBlank()) " (passphrase-encrypted)" else ""
                 onToast("Exported backup bundle$encNote")
             }.onFailure { err ->
                 onToast("Export failed: ${err.message ?: "Unknown error"}")
@@ -153,7 +199,7 @@ fun SettingsScreen(
         }
     }
 
-    // Zero-Permission SAF OpenDocument Launcher
+    // Zero-Permission SAF OpenDocument Launcher (bounded to 10 MB to prevent OOM)
     val openBackupLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -161,8 +207,22 @@ fun SettingsScreen(
         scope.launch {
             runCatching {
                 withContext(Dispatchers.IO) {
-                    context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-                        ?: error("Unable to read selected file.")
+                    val maxBytes = 10 * 1024 * 1024
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        val out = java.io.ByteArrayOutputStream()
+                        val buf = ByteArray(8192)
+                        var total = 0
+                        while (true) {
+                            val read = input.read(buf)
+                            if (read <= 0) break
+                            total += read
+                            if (total > maxBytes) {
+                                error("Backup file exceeds the 10 MB safety limit.")
+                            }
+                            out.write(buf, 0, read)
+                        }
+                        out.toString(Charsets.UTF_8.name())
+                    } ?: error("Unable to read selected file.")
                 }
             }.onSuccess { raw ->
                 pendingImportEncrypted = onIsEncryptedBackup(raw)
@@ -184,523 +244,367 @@ fun SettingsScreen(
                 .widthIn(max = 720.dp)
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .padding(horizontal = spacing.screen, vertical = spacing.gap),
+            verticalArrangement = Arrangement.spacedBy(spacing.gap)
         ) {
-            // 1. Insights & Android Shortcuts Guide Card
-            Card(
-                shape = MaterialTheme.shapes.large,
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text("Insights & Android Shortcuts", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        text = "Track optimization score lift and framework usage, or revisit the guide for text-selection actions, Quick Settings tile, and launcher shortcuts.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+            // 1. Display
+            SettingsSection(icon = Icons.Outlined.Palette, title = "Display") {
+                SettingLabel("Light or dark")
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    val modes = ColorMode.entries
+                    val activeMode = if (legacyThemeIsDark(settings.themeId) != null) null else ColorMode.fromId(settings.colorMode)
+                    modes.forEachIndexed { idx, mode ->
+                        SegmentedButton(
+                            selected = activeMode == mode,
+                            onClick = { onSelectColorMode(mode.id) },
+                            shape = SegmentedButtonDefaults.itemShape(idx, modes.size),
+                            modifier = Modifier.testTag("settings_mode_${mode.id}")
+                        ) { Text(mode.label, maxLines = 1) }
+                    }
+                }
+
+                SettingLabel("Theme")
+                val activeSpec = resolveThemeSpec(settings)
+                PROMPT_PALETTES.chunked(3).forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        row.forEach { palette ->
+                            ThemeOptionCard(
+                                spec = PromptThemeSpec(palette, activeSpec.isDark),
+                                selected = palette.id == activeSpec.palette.id,
+                                onClick = { onSelectTheme(palette.id) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+
+                SettingLabel("Text size")
+                val scaleIndex = FONT_SCALE_STEPS.indexOfFirst { it >= settings.fontScale - 0.001f }.coerceAtLeast(0)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("A", style = MaterialTheme.typography.labelMedium)
+                    Slider(
+                        value = scaleIndex.toFloat(),
+                        onValueChange = { onSelectFontScale(FONT_SCALE_STEPS[it.roundToInt().coerceIn(FONT_SCALE_STEPS.indices)]) },
+                        valueRange = 0f..(FONT_SCALE_STEPS.size - 1).toFloat(),
+                        steps = FONT_SCALE_STEPS.size - 2,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 12.dp)
+                            .testTag("settings_font_scale_slider")
                     )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        OutlinedButton(
-                            onClick = onOpenInsights,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("settings_open_insights_button")
-                        ) {
-                            Icon(Icons.Outlined.Insights, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Quality Stats")
-                        }
-                        OutlinedButton(
-                            onClick = onOpenOnboarding,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("settings_open_onboarding_button")
-                        ) {
-                            Icon(Icons.Outlined.HelpOutline, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Shortcut Guide")
-                        }
+                    Text("A", style = MaterialTheme.typography.titleLarge)
+                }
+                Surface(shape = MaterialTheme.shapes.medium, color = ext.sunken, modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = "This is how your prompts will look.",
+                        style = MaterialTheme.typography.bodyLarge,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+
+                SettingLabel("Font")
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    val styles = ThemeFontStyle.entries
+                    styles.forEachIndexed { idx, style ->
+                        SegmentedButton(
+                            selected = ThemeFontStyle.fromId(settings.fontStyleId) == style,
+                            onClick = { onSelectFontStyle(style.id) },
+                            shape = SegmentedButtonDefaults.itemShape(idx, styles.size),
+                            modifier = Modifier.testTag("settings_font_${style.id}")
+                        ) { Text(style.label) }
                     }
                 }
+
+                SwitchRow(
+                    title = "Compact layout",
+                    body = "Tighter spacing so more fits on screen.",
+                    checked = settings.compactSpacing,
+                    onCheckedChange = onToggleCompactSpacing,
+                    tag = "toggle_compact_spacing"
+                )
             }
 
-            // 2. Appearance — all 15 PromptOptimizer designs
-            Card(
-                shape = MaterialTheme.shapes.large,
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+            // 2. AI engine
+            SettingsSection(icon = Icons.Outlined.CloudQueue, title = "AI engine") {
+                Text(
+                    text = "Offline works with no internet or key. The others need an API key from that company.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Outlined.Palette, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Appearance (15 Designs)", style = MaterialTheme.typography.titleMedium)
-                    }
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        PROMPT_THEMES.forEach { theme ->
-                            val selected = theme.id == settings.themeId
-                            Surface(
-                                modifier = Modifier
-                                    .clip(MaterialTheme.shapes.medium)
-                                    .clickable { onSelectTheme(theme.id) }
-                                    .testTag("settings_theme_${theme.id}"),
-                                shape = MaterialTheme.shapes.medium,
-                                color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-                                border = BorderStroke(
-                                    width = if (selected) 1.5.dp else 1.dp,
-                                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
-                                )
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    ThemeSwatchDots(theme)
-                                    Text(
-                                        text = theme.name,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    if (selected) {
-                                        Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
-                                    }
-                                }
-                            }
+                    EngineType.entries.forEach { engine ->
+                        val hasKey = when (engine) {
+                            EngineType.OFFLINE -> false
+                            EngineType.FREELMAPI -> keysDraft.freeLlmApiKey.isNotBlank() || providerDraft.freeLlmApiUrl.isNotBlank()
+                            EngineType.GEMINI -> keysDraft.geminiApiKey.isNotBlank()
+                            EngineType.OPENAI -> keysDraft.openAiApiKey.isNotBlank()
+                            EngineType.ANTHROPIC -> keysDraft.anthropicApiKey.isNotBlank()
+                            EngineType.OPENROUTER -> keysDraft.openRouterApiKey.isNotBlank()
                         }
+                        FilterChip(
+                            selected = activeEngine == engine,
+                            onClick = { onSelectEngine(engine) },
+                            label = { Text(engine.label) },
+                            trailingIcon = if (hasKey) {
+                                { Icon(Icons.Default.Check, contentDescription = "Key added", modifier = Modifier.size(16.dp)) }
+                            } else null,
+                            modifier = Modifier.testTag("engine_chip_${engine.id}")
+                        )
                     }
                 }
-            }
 
-            // 3. Engine & Hardware-Backed AI Provider Keys
-            Card(
-                shape = MaterialTheme.shapes.large,
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Outlined.CloudQueue, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Engine & Live AI Providers", style = MaterialTheme.typography.titleMedium)
-                    }
-
-                    Surface(shape = MaterialTheme.shapes.medium, color = ext.successSoft) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(Icons.Outlined.Key, contentDescription = null, tint = ext.success, modifier = Modifier.size(16.dp))
-                            Text(
-                                text = "API keys are encrypted on-device with Android Keystore (AES-256-GCM) and never logged or synced to cloud.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = ext.success
-                            )
-                        }
-                    }
-
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        EngineType.entries.forEach { engine ->
-                            FilterChip(
-                                selected = activeEngine == engine,
-                                onClick = { onSelectEngine(engine) },
-                                label = { Text(engine.label) },
-                                modifier = Modifier.testTag("engine_chip_${engine.id}")
-                            )
-                        }
-                    }
-
+                if (activeEngine != EngineType.OFFLINE) {
                     when (activeEngine) {
-                        EngineType.OFFLINE -> {
-                            Text(
-                                text = "Offline templates work immediately with zero latency and zero network calls.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
                         EngineType.FREELMAPI -> {
                             OutlinedTextField(
                                 value = providerDraft.freeLlmApiUrl,
                                 onValueChange = { providerDraft = providerDraft.copy(freeLlmApiUrl = it) },
-                                label = { Text("Gateway Base URL") },
+                                label = { Text("Server address") },
+                                supportingText = { Text("For example http://127.0.0.1:11434 for Ollama on this phone.") },
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth()
                             )
-                            OutlinedTextField(
+                            SecretField(
                                 value = keysDraft.freeLlmApiKey,
-                                onValueChange = { keysDraft = keysDraft.copy(freeLlmApiKey = it) },
-                                label = { Text("FreeLLMAPI Unified Key (Keystore Encrypted)") },
-                                visualTransformation = PasswordVisualTransformation(),
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            OutlinedTextField(
-                                value = providerDraft.freeLlmApiModel,
-                                onValueChange = { providerDraft = providerDraft.copy(freeLlmApiModel = it) },
-                                label = { Text("Model ID (or auto)") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
+                                label = "API key (optional)",
+                                onValueChange = { keysDraft = keysDraft.copy(freeLlmApiKey = it) }
                             )
                         }
-                        EngineType.GEMINI -> {
-                            OutlinedTextField(
-                                value = keysDraft.geminiApiKey,
-                                onValueChange = { keysDraft = keysDraft.copy(geminiApiKey = it) },
-                                label = { Text("Gemini API Key (Keystore Encrypted)") },
-                                visualTransformation = PasswordVisualTransformation(),
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            OutlinedTextField(
-                                value = providerDraft.geminiModel,
-                                onValueChange = { providerDraft = providerDraft.copy(geminiModel = it) },
-                                label = { Text("Gemini Model ID") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                        EngineType.OPENAI -> {
-                            OutlinedTextField(
-                                value = keysDraft.openAiApiKey,
-                                onValueChange = { keysDraft = keysDraft.copy(openAiApiKey = it) },
-                                label = { Text("OpenAI API Key (Keystore Encrypted)") },
-                                visualTransformation = PasswordVisualTransformation(),
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            OutlinedTextField(
-                                value = providerDraft.openAiModel,
-                                onValueChange = { providerDraft = providerDraft.copy(openAiModel = it) },
-                                label = { Text("OpenAI Model ID") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                        EngineType.ANTHROPIC -> {
-                            OutlinedTextField(
-                                value = keysDraft.anthropicApiKey,
-                                onValueChange = { keysDraft = keysDraft.copy(anthropicApiKey = it) },
-                                label = { Text("Anthropic API Key (Keystore Encrypted)") },
-                                visualTransformation = PasswordVisualTransformation(),
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            OutlinedTextField(
-                                value = providerDraft.anthropicModel,
-                                onValueChange = { providerDraft = providerDraft.copy(anthropicModel = it) },
-                                label = { Text("Claude Model ID") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                        EngineType.OPENROUTER -> {
-                            OutlinedTextField(
-                                value = keysDraft.openRouterApiKey,
-                                onValueChange = { keysDraft = keysDraft.copy(openRouterApiKey = it) },
-                                label = { Text("OpenRouter API Key (Keystore Encrypted)") },
-                                visualTransformation = PasswordVisualTransformation(),
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            OutlinedTextField(
-                                value = providerDraft.openRouterModel,
-                                onValueChange = { providerDraft = providerDraft.copy(openRouterModel = it) },
-                                label = { Text("OpenRouter Model ID") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
+                        EngineType.GEMINI -> SecretField(value = keysDraft.geminiApiKey, label = "Gemini API key", onValueChange = { keysDraft = keysDraft.copy(geminiApiKey = it) })
+                        EngineType.OPENAI -> SecretField(value = keysDraft.openAiApiKey, label = "OpenAI API key", onValueChange = { keysDraft = keysDraft.copy(openAiApiKey = it) })
+                        EngineType.ANTHROPIC -> SecretField(value = keysDraft.anthropicApiKey, label = "Claude API key", onValueChange = { keysDraft = keysDraft.copy(anthropicApiKey = it) })
+                        EngineType.OPENROUTER -> SecretField(value = keysDraft.openRouterApiKey, label = "OpenRouter API key", onValueChange = { keysDraft = keysDraft.copy(openRouterApiKey = it) })
+                        EngineType.OFFLINE -> Unit
                     }
 
-                    if (activeEngine != EngineType.OFFLINE) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(
-                                onClick = { onSaveProviderAndKeys(providerDraft, keysDraft) },
-                                modifier = Modifier.testTag("save_provider_button")
-                            ) { Text("Save to Keystore") }
-                            OutlinedButton(
-                                onClick = {
-                                    onSaveProviderAndKeys(providerDraft, keysDraft)
-                                    onTestConnection(activeEngine, providerDraft, keysDraft)
-                                }
-                            ) { Text("Test Connection") }
-                        }
-                        connectionTestStatus?.let { msg ->
-                            Text(
-                                text = msg,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (msg.startsWith("Connected")) ext.success else ext.warning
-                            )
-                        }
-                    }
-                }
-            }
-
-            // 4. Lossless SAF Backup & Browser Extension Portability
-            Card(
-                shape = MaterialTheme.shapes.large,
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text("Backup & Extension Portability (SAF)", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        text = "Export or import a zero-permission versioned JSON bundle (Library, Project Memory, Email Styles, Frameworks, History). Compatible with desktop Chrome extension JSON exports; excludes raw API keys by default.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    ExpandableRow(
+                        title = "Advanced: choose model",
+                        expanded = showModelField,
+                        onToggle = { showModelField = !showModelField },
+                        tag = "settings_model_toggle"
                     )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Button(
-                            onClick = { showExportDialog = true },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("saf_export_button")
-                        ) {
-                            Icon(Icons.Outlined.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Export JSON")
+                    AnimatedVisibility(visible = showModelField) {
+                        val (modelValue, setModel) = when (activeEngine) {
+                            EngineType.FREELMAPI -> providerDraft.freeLlmApiModel to { v: String -> providerDraft = providerDraft.copy(freeLlmApiModel = v) }
+                            EngineType.GEMINI -> providerDraft.geminiModel to { v: String -> providerDraft = providerDraft.copy(geminiModel = v) }
+                            EngineType.OPENAI -> providerDraft.openAiModel to { v: String -> providerDraft = providerDraft.copy(openAiModel = v) }
+                            EngineType.ANTHROPIC -> providerDraft.anthropicModel to { v: String -> providerDraft = providerDraft.copy(anthropicModel = v) }
+                            else -> providerDraft.openRouterModel to { v: String -> providerDraft = providerDraft.copy(openRouterModel = v) }
                         }
-                        OutlinedButton(
-                            onClick = { openBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("saf_import_button")
-                        ) {
-                            Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Import JSON")
-                        }
-                    }
-                }
-            }
-
-            // 5. Privacy, OS Hygiene & History
-            Card(
-                shape = MaterialTheme.shapes.large,
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Outlined.Security, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Security & Privacy Hygiene", style = MaterialTheme.typography.titleMedium)
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Pre-flight PII & credential redaction", style = MaterialTheme.typography.titleSmall)
-                            Text(
-                                text = "Enforced in the network interceptor before prompts or Project Memory leave your device.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Switch(
-                            checked = settings.maskPiiBeforeSending,
-                            onCheckedChange = onToggleMaskPii,
-                            modifier = Modifier.testTag("toggle_mask_pii")
+                        OutlinedTextField(
+                            value = modelValue,
+                            onValueChange = setModel,
+                            label = { Text("Model name") },
+                            supportingText = { Text("Leave as is unless you know the exact model you want.") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
                         )
                     }
 
-                    AnimatedVisibility(visible = !settings.maskPiiBeforeSending) {
-                        Surface(
-                            shape = MaterialTheme.shapes.medium,
-                            color = ext.warningSoft,
-                            border = BorderStroke(1.dp, ext.warning.copy(alpha = 0.5f))
-                        ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(
+                            onClick = { onSaveProviderAndKeys(providerDraft, keysDraft) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("save_provider_button")
+                        ) { Text("Save") }
+                        OutlinedButton(
+                            onClick = {
+                                onSaveProviderAndKeys(providerDraft, keysDraft)
+                                onTestConnection(activeEngine, providerDraft, keysDraft)
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Test") }
+                    }
+                    connectionTestStatus?.let { msg ->
+                        Text(
+                            text = msg,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (msg.startsWith("Connected")) ext.success else ext.warning
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Outlined.Key, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "Keys are stored encrypted on this phone and never synced.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            // 3. Memory
+            SettingsSection(icon = Icons.Outlined.Memory, title = "Memory") {
+                NavRow(
+                    title = "Project notes",
+                    body = when {
+                        memoryProjectCount == 0 -> "Keep background notes and add them to prompts."
+                        else -> "$memoryProjectCount ${if (memoryProjectCount == 1) "project" else "projects"} · $memoryNoteCount ${if (memoryNoteCount == 1) "note" else "notes"}"
+                    },
+                    onClick = onOpenMemory,
+                    tag = "settings_open_memory"
+                )
+                SwitchRow(
+                    title = "Block screenshots of private notes",
+                    body = "Screenshots and the recent-apps preview stay blank while Memory is open.",
+                    checked = settings.securePrivateMemoryScreen,
+                    onCheckedChange = onToggleSecureMemoryScreen,
+                    tag = "toggle_flag_secure"
+                )
+            }
+
+            // 4. Features
+            SettingsSection(icon = Icons.Outlined.Widgets, title = "Features") {
+                SwitchRow(
+                    title = "Email",
+                    body = "Adds an Email tab for drafting and polishing replies.",
+                    checked = settings.emailEnabled,
+                    onCheckedChange = onToggleEmail,
+                    tag = "toggle_email_feature"
+                )
+            }
+
+            // 5. Privacy
+            SettingsSection(icon = Icons.Outlined.Security, title = "Privacy") {
+                SwitchRow(
+                    title = "Hide personal details before sending",
+                    body = "Removes emails, phone numbers and keys before anything goes to an online AI.",
+                    checked = settings.maskPiiBeforeSending,
+                    onCheckedChange = onToggleMaskPii,
+                    tag = "toggle_mask_pii"
+                )
+                SwitchRow(
+                    title = "Keep history",
+                    body = "Saves past prompts in Library → History, with personal details hidden.",
+                    checked = settings.saveHistory,
+                    onCheckedChange = onToggleSaveHistory,
+                    tag = "toggle_save_history"
+                )
+            }
+
+            // 6. Data
+            SettingsSection(icon = Icons.Outlined.Upload, title = "Backup") {
+                Text(
+                    text = "Save everything to a file you control, or bring it back. API keys are left out.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = { showExportDialog = true },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("saf_export_button")
+                    ) {
+                        Icon(Icons.Outlined.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Export")
+                    }
+                    OutlinedButton(
+                        onClick = { openBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("saf_import_button")
+                    ) {
+                        Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Import")
+                    }
+                }
+                TextButton(
+                    onClick = { showClearHistoryConfirm = true },
+                    modifier = Modifier.testTag("settings_clear_history_button")
+                ) {
+                    Icon(Icons.Outlined.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Clear history", color = MaterialTheme.colorScheme.error)
+                }
+            }
+
+            // 7. Prompt structures (frameworks)
+            SettingsSection(icon = Icons.Outlined.Tune, title = "Prompt structures") {
+                ExpandableRow(
+                    title = "${frameworks.size} structures",
+                    expanded = showFrameworks,
+                    onToggle = { showFrameworks = !showFrameworks },
+                    tag = "settings_frameworks_toggle"
+                )
+                AnimatedVisibility(visible = showFrameworks) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        frameworks.forEach { fw ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(10.dp),
+                                    .padding(vertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(Icons.Outlined.WarningAmber, contentDescription = null, tint = ext.warning, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    text = "Redaction disabled: emails, phone numbers, and keys in prompts will be sent raw to live AI providers.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                        }
-                    }
-
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Block screenshots on Private Memory", style = MaterialTheme.typography.titleSmall)
-                            Text(
-                                text = "Applies Android FLAG_SECURE while viewing Project Memory so screenshots and recents stay blank.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Switch(
-                            checked = settings.securePrivateMemoryScreen,
-                            onCheckedChange = onToggleSecureMemoryScreen,
-                            modifier = Modifier.testTag("toggle_flag_secure")
-                        )
-                    }
-
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Save redacted prompt history", style = MaterialTheme.typography.titleSmall)
-                            Text(
-                                text = "Automatically redacts recognized secrets and PII before saving history.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Switch(checked = settings.saveHistory, onCheckedChange = onToggleSaveHistory)
-                    }
-
-                    OutlinedButton(
-                        onClick = onClearHistory,
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
-                    ) {
-                        Icon(Icons.Outlined.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Clear All History")
-                    }
-                }
-            }
-
-            // 6. Frameworks Manager
-            Card(
-                shape = MaterialTheme.shapes.large,
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Outlined.Widgets, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("Frameworks (${frameworks.size})", style = MaterialTheme.typography.titleMedium)
-                        }
-                        Row {
-                            IconButton(onClick = onResetFrameworks) {
-                                Icon(Icons.Outlined.Restore, contentDescription = "Reset default frameworks", modifier = Modifier.size(20.dp))
-                            }
-                            IconButton(onClick = { showAddFrameworkDialog = true }) {
-                                Icon(Icons.Default.Add, contentDescription = "Add custom framework", modifier = Modifier.size(22.dp))
-                            }
-                        }
-                    }
-
-                    frameworks.forEach { fw ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 4.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("${fw.emoji} ${fw.name}", style = MaterialTheme.typography.titleSmall)
-                                Text(
-                                    text = fw.tagline,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            if (!fw.isDefault) {
-                                IconButton(onClick = { onDeleteFramework(fw.id) }) {
-                                    Icon(
-                                        Icons.Outlined.DeleteOutline,
-                                        contentDescription = "Delete custom framework",
-                                        tint = MaterialTheme.colorScheme.error,
-                                        modifier = Modifier.size(20.dp)
-                                    )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(fw.name, style = MaterialTheme.typography.titleSmall)
+                                    Text(fw.tagline, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                if (!fw.isDefault) {
+                                    IconButton(onClick = { onDeleteFramework(fw.id) }) {
+                                        Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete ${fw.name}", tint = MaterialTheme.colorScheme.error)
+                                    }
                                 }
                             }
                         }
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = { showAddFrameworkDialog = true }) {
+                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Add your own")
+                            }
+                            TextButton(onClick = onResetFrameworks) { Text("Reset to defaults") }
+                        }
                     }
                 }
             }
 
-            Spacer(Modifier.height(16.dp))
+            // 8. Help
+            SettingsSection(icon = Icons.AutoMirrored.Outlined.HelpOutline, title = "Help") {
+                NavRow("Starter prompts", "Ready-made prompts to add to your Library.", onOpenStarterPacks, "settings_open_starter_packs")
+                NavRow("Shortcuts guide", "Use the app from any text, the home screen, or Quick Settings.", onOpenOnboarding, "settings_open_onboarding_button")
+                NavRow("Your stats", "How much your prompts improve over time.", onOpenInsights, "settings_open_insights_button")
+            }
+
+            Text(
+                text = "PromptOptimizer ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .padding(vertical = 8.dp)
+            )
         }
     }
 
     // Export Backup Dialog (Optional Passphrase Encryption)
     if (showExportDialog) {
         AlertDialog(
-            onDismissRequest = { showExportDialog = false },
+            onDismissRequest = {
+                pendingExportPassphrase = ""
+                showExportDialog = false
+            },
             title = { Text("Export Backup Bundle") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "Includes Prompt Library, Project Memory, Email Styles, Custom Frameworks, and History. Raw API keys are excluded by default.",
+                        text = "Includes saved prompts, memory notes, email styles, structures and history. API keys are left out.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    OutlinedTextField(
+                    SecretField(
                         value = pendingExportPassphrase,
+                        label = "Optional encryption passphrase",
                         onValueChange = { pendingExportPassphrase = it },
-                        label = { Text("Optional encryption passphrase") },
-                        placeholder = { Text("Leave blank for plain extension-compatible JSON") },
-                        visualTransformation = PasswordVisualTransformation(),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                        noun = "passphrase",
+                        placeholder = "Leave blank for plain extension-compatible JSON"
                     )
                 }
             },
@@ -714,7 +618,36 @@ fun SettingsScreen(
                 ) { Text("Choose File Location") }
             },
             dismissButton = {
-                TextButton(onClick = { showExportDialog = false }) { Text("Cancel") }
+                TextButton(
+                    onClick = {
+                        pendingExportPassphrase = ""
+                        showExportDialog = false
+                    }
+                ) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showClearHistoryConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearHistoryConfirm = false },
+            title = { Text("Clear all prompt history?") },
+            text = {
+                Text(
+                    text = "This deletes all history on this phone. Saved prompts and memory notes stay.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showClearHistoryConfirm = false
+                        onClearHistory()
+                    }
+                ) { Text("Clear History") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearHistoryConfirm = false }) { Text("Cancel") }
             }
         )
     }
@@ -739,13 +672,11 @@ fun SettingsScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.primary
                         )
-                        OutlinedTextField(
+                        SecretField(
                             value = passphrase,
+                            label = "Decryption passphrase",
                             onValueChange = { passphrase = it; importError = null },
-                            label = { Text("Decryption passphrase") },
-                            visualTransformation = PasswordVisualTransformation(),
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
+                            noun = "passphrase"
                         )
                     }
 
@@ -788,7 +719,7 @@ fun SettingsScreen(
                                 .onSuccess { sum ->
                                     pendingImportRaw = null
                                     onToast(
-                                        "Imported ${sum.libraryImported} prompts, ${sum.memoryEntriesImported} memories, ${sum.frameworksImported} frameworks (${sum.skippedCount} skipped)"
+                                        "Imported ${sum.libraryImported} prompts, ${sum.memoryEntriesImported} memories, ${sum.frameworksImported} structures (${sum.skippedCount} skipped)"
                                     )
                                 }
                                 .onFailure { err ->
@@ -897,4 +828,191 @@ private fun AddFrameworkDialog(
             TextButton(onClick = onDismiss) { Text("Cancel") }
         }
     )
+}
+
+@Composable
+private fun SecretField(
+    value: String,
+    label: String,
+    onValueChange: (String) -> Unit,
+    noun: String = "key",
+    placeholder: String? = null
+) {
+    var visible by remember { mutableStateOf(false) }
+    val state = rememberTextFieldState(value)
+    val latestOnChange by rememberUpdatedState(onValueChange)
+    var lastPushed by remember { mutableStateOf(value) }
+    // Typing pushes up to the caller; outside changes (reset, reload) pull down, ignoring echoes of our own push.
+    LaunchedEffect(state) {
+        snapshotFlow { state.text.toString() }.collect { lastPushed = it; latestOnChange(it) }
+    }
+    LaunchedEffect(value) {
+        if (value != lastPushed) state.setTextAndPlaceCursorAtEnd(value)
+    }
+    OutlinedSecureTextField(
+        state = state,
+        label = { Text(label) },
+        placeholder = placeholder?.let { { Text(it) } },
+        textObfuscationMode = if (visible) TextObfuscationMode.Visible else TextObfuscationMode.RevealLastTyped,
+        trailingIcon = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (state.text.isNotEmpty()) {
+                    IconButton(onClick = { state.clearText() }) {
+                        Icon(Icons.Outlined.Clear, contentDescription = "Clear $noun", modifier = Modifier.size(18.dp))
+                    }
+                }
+                IconButton(onClick = { visible = !visible }) {
+                    Icon(
+                        if (visible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                        contentDescription = if (visible) "Hide $noun" else "Show $noun",
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        },
+        modifier = Modifier.fillMaxWidth()
+    )
+}
+
+@Composable
+private fun SettingsSection(icon: ImageVector, title: String, content: @Composable ColumnScope.() -> Unit) {
+    val spacing = LocalSpacing.current
+    Card(
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(spacing.card),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(10.dp))
+                Text(title, style = MaterialTheme.typography.titleMedium)
+            }
+            content()
+        }
+    }
+}
+
+@Composable
+private fun SettingLabel(text: String) {
+    Text(text, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+}
+
+@Composable
+private fun SwitchRow(title: String, body: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit, tag: String) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.small)
+            .clickable { onCheckedChange(!checked) },
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Spacer(Modifier.width(12.dp))
+        Switch(checked = checked, onCheckedChange = onCheckedChange, modifier = Modifier.testTag(tag))
+    }
+}
+
+@Composable
+private fun NavRow(title: String, body: String, onClick: () -> Unit, tag: String) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.small)
+            .clickable(onClick = onClick)
+            .padding(vertical = 6.dp)
+            .testTag(tag),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun ExpandableRow(title: String, expanded: Boolean, onToggle: () -> Unit, tag: String) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.small)
+            .clickable(onClick = onToggle)
+            .padding(vertical = 8.dp)
+            .testTag(tag),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+        Icon(
+            if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+            contentDescription = if (expanded) "Collapse" else "Expand",
+            tint = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+/** A tappable mini preview of a palette: its background, a card, and its accent button. */
+@Composable
+private fun ThemeOptionCard(spec: PromptThemeSpec, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val c = spec.colors
+    Column(
+        modifier = modifier
+            .clip(MaterialTheme.shapes.medium)
+            .clickable(onClick = onClick)
+            .border(
+                width = if (selected) 2.dp else 1.dp,
+                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                shape = MaterialTheme.shapes.medium
+            )
+            .padding(8.dp)
+            .testTag("settings_theme_${spec.id}"),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(56.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(c.canvas)
+                .padding(8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(22.dp)
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(c.surface)
+                    .border(1.dp, c.border, RoundedCornerShape(5.dp))
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .width(28.dp)
+                    .height(12.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(c.accent)
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (selected) {
+                Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(14.dp))
+                Spacer(Modifier.width(4.dp))
+            }
+            Text(
+                text = spec.name,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+            )
+        }
+    }
 }

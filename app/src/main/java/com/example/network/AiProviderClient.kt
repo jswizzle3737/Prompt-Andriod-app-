@@ -23,6 +23,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -92,12 +93,20 @@ private class PiiRedactionInterceptor(
 
 class AiProviderClient {
 
+    private companion object {
+        val DEFAULTS = ProviderSettings()
+    }
+
     private val json = Json { ignoreUnknownKeys = true }
     private val mediaType = "application/json; charset=utf-8".toMediaType()
+    private val baseClient = OkHttpClient.Builder()
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .build()
 
     private fun buildClient(timeoutSec: Int, enforcePiiRedaction: Boolean): OkHttpClient {
         val clamped = timeoutSec.coerceIn(10, 120).toLong()
-        return OkHttpClient.Builder()
+        return baseClient.newBuilder()
             .addInterceptor(PiiRedactionInterceptor(enforcePiiRedaction, json))
             .connectTimeout(clamped, TimeUnit.SECONDS)
             .readTimeout(clamped, TimeUnit.SECONDS)
@@ -130,7 +139,7 @@ class AiProviderClient {
         val maskedChanged = payload?.changed == true
 
         val request = try {
-            buildStreamingRequest(engine, settings, apiKeys, safeSystemPrompt, safeUserMessage)
+            buildRequest(engine, settings, apiKeys, safeSystemPrompt, safeUserMessage, stream = true)
         } catch (e: Exception) {
             trySend(StreamEvent.Error(e.message ?: "Invalid provider configuration."))
             close()
@@ -149,18 +158,13 @@ class AiProviderClient {
             override fun onResponse(call: Call, response: Response) {
                 response.use { res ->
                     if (!res.isSuccessful) {
-                        val rawErr = res.body?.string().orEmpty()
+                        val rawErr = res.body.string()
                         trySend(StreamEvent.Error("HTTP ${res.code}: ${extractErrorMessage(rawErr)}"))
                         close()
                         return
                     }
 
                     val body = res.body
-                    if (body == null) {
-                        trySend(StreamEvent.Error("Provider returned an empty stream."))
-                        close()
-                        return
-                    }
 
                     val contentType = res.header("Content-Type").orEmpty()
                     val accumulated = StringBuilder()
@@ -213,6 +217,38 @@ class AiProviderClient {
         }
     }.flowOn(Dispatchers.IO)
 
+    suspend fun generateOnce(
+        engine: EngineType,
+        settings: ProviderSettings,
+        apiKeys: ProviderApiKeys,
+        systemPrompt: String,
+        userMessage: String,
+        maskPii: Boolean
+    ): ProviderResult = withContext(Dispatchers.IO) {
+        if (engine == EngineType.OFFLINE) {
+            return@withContext ProviderResult.Error("Offline engine does not call network.")
+        }
+        val payload = if (maskPii) SecretsGuard.maskSensitive(userMessage) else null
+        val safeUserMessage = payload?.text ?: userMessage
+        val safeSystemPrompt = if (maskPii) SecretsGuard.redactCredentials(systemPrompt) else systemPrompt
+        val maskedChanged = payload?.changed == true
+        try {
+            val req = buildRequest(engine, settings, apiKeys, safeSystemPrompt, safeUserMessage, stream = false)
+            buildClient(settings.timeoutSeconds, maskPii).newCall(req).execute().use { res ->
+                val raw = res.body.string()
+                if (!res.isSuccessful) {
+                    return@withContext ProviderResult.Error("HTTP ${res.code}: ${extractErrorMessage(raw)}")
+                }
+                val text = (payload?.restore?.invoke(extractFullJsonText(engine, raw))
+                    ?: extractFullJsonText(engine, raw)).trim()
+                if (text.isEmpty()) ProviderResult.Error("Provider returned empty text.")
+                else ProviderResult.Success(text, maskedChanged)
+            }
+        } catch (e: Exception) {
+            ProviderResult.Error(e.message ?: "Request failed.")
+        }
+    }
+
     suspend fun testConnection(
         engine: EngineType,
         settings: ProviderSettings,
@@ -222,15 +258,9 @@ class AiProviderClient {
             return@withContext ProviderResult.Success("Offline engine ready (no API key needed).")
         }
         try {
-            val req = buildNonStreamingRequest(
-                engine = engine,
-                settings = settings,
-                apiKeys = apiKeys,
-                systemPrompt = "Reply with OK only.",
-                userMessage = "Connection test."
-            )
+            val req = buildRequest(engine, settings, apiKeys, "Reply with OK only.", "Connection test.", stream = false)
             buildClient(settings.timeoutSeconds.coerceAtMost(20), true).newCall(req).execute().use { res ->
-                val raw = res.body?.string().orEmpty()
+                val raw = res.body.string()
                 if (!res.isSuccessful) {
                     return@withContext ProviderResult.Error("HTTP ${res.code}: ${extractErrorMessage(raw)}")
                 }
@@ -242,100 +272,68 @@ class AiProviderClient {
         }
     }
 
-    private fun buildStreamingRequest(
-        engine: EngineType,
-        settings: ProviderSettings,
-        apiKeys: ProviderApiKeys,
-        systemPrompt: String,
-        userMessage: String
-    ): Request = when (engine) {
-        EngineType.FREELMAPI -> openAiRequest(
-            url = settings.freeLlmApiUrl.trimEnd('/') + "/v1/chat/completions",
-            apiKey = SecretsGuard.cleanGatewayKey(apiKeys.freeLlmApiKey),
-            model = settings.freeLlmApiModel.ifBlank { "auto" },
-            systemPrompt = systemPrompt,
-            userMessage = userMessage,
-            stream = true
-        )
-        EngineType.OPENAI -> openAiRequest(
-            url = "https://api.openai.com/v1/chat/completions",
-            apiKey = SecretsGuard.cleanGatewayKey(apiKeys.openAiApiKey),
-            model = settings.openAiModel.ifBlank { "gpt-4o-mini" },
-            systemPrompt = systemPrompt,
-            userMessage = userMessage,
-            stream = true
-        )
-        EngineType.OPENROUTER -> openAiRequest(
-            url = "https://openrouter.ai/api/v1/chat/completions",
-            apiKey = SecretsGuard.cleanGatewayKey(apiKeys.openRouterApiKey),
-            model = settings.openRouterModel.ifBlank { "openrouter/auto" },
-            systemPrompt = systemPrompt,
-            userMessage = userMessage,
-            stream = true,
-            extraHeaders = mapOf("X-Title" to "PromptOptimizer Android")
-        )
-        EngineType.ANTHROPIC -> anthropicRequest(
-            apiKey = SecretsGuard.cleanGatewayKey(apiKeys.anthropicApiKey),
-            model = settings.anthropicModel.ifBlank { "claude-3-5-sonnet-latest" },
-            systemPrompt = systemPrompt,
-            userMessage = userMessage,
-            stream = true
-        )
-        EngineType.GEMINI -> geminiRequest(
-            apiKey = SecretsGuard.cleanGatewayKey(apiKeys.geminiApiKey),
-            model = settings.geminiModel.ifBlank { "gemini-2.5-flash" },
-            systemPrompt = systemPrompt,
-            userMessage = userMessage,
-            stream = true
-        )
-        EngineType.OFFLINE -> throw IllegalStateException("Offline engine")
+    internal fun resolveGatewayChatUrl(baseUrl: String): String {
+        val cleaned = baseUrl.trim().trimEnd('/')
+        val parsed = cleaned.toHttpUrlOrNull()
+            ?: throw IllegalArgumentException("Gateway URL must be a valid http(s) URL.")
+        val localHosts = setOf("localhost", "127.0.0.1", "10.0.2.2")
+        if (parsed.scheme != "https" && parsed.host.lowercase() !in localHosts) {
+            throw IllegalArgumentException("Remote gateways must use HTTPS (HTTP is only allowed for localhost).")
+        }
+        return when {
+            cleaned.endsWith("/v1/chat/completions", ignoreCase = true) -> cleaned
+            cleaned.endsWith("/v1", ignoreCase = true) -> "$cleaned/chat/completions"
+            else -> "$cleaned/v1/chat/completions"
+        }
     }
 
-    private fun buildNonStreamingRequest(
+    private fun buildRequest(
         engine: EngineType,
         settings: ProviderSettings,
         apiKeys: ProviderApiKeys,
         systemPrompt: String,
-        userMessage: String
+        userMessage: String,
+        stream: Boolean
     ): Request = when (engine) {
         EngineType.FREELMAPI -> openAiRequest(
-            url = settings.freeLlmApiUrl.trimEnd('/') + "/v1/chat/completions",
+            url = resolveGatewayChatUrl(settings.freeLlmApiUrl),
             apiKey = SecretsGuard.cleanGatewayKey(apiKeys.freeLlmApiKey),
-            model = settings.freeLlmApiModel.ifBlank { "auto" },
+            model = settings.freeLlmApiModel.ifBlank { DEFAULTS.freeLlmApiModel },
             systemPrompt = systemPrompt,
             userMessage = userMessage,
-            stream = false
+            stream = stream,
+            isKeyRequired = false
         )
         EngineType.OPENAI -> openAiRequest(
             url = "https://api.openai.com/v1/chat/completions",
             apiKey = SecretsGuard.cleanGatewayKey(apiKeys.openAiApiKey),
-            model = settings.openAiModel.ifBlank { "gpt-4o-mini" },
+            model = settings.openAiModel.ifBlank { DEFAULTS.openAiModel },
             systemPrompt = systemPrompt,
             userMessage = userMessage,
-            stream = false
+            stream = stream
         )
         EngineType.OPENROUTER -> openAiRequest(
             url = "https://openrouter.ai/api/v1/chat/completions",
             apiKey = SecretsGuard.cleanGatewayKey(apiKeys.openRouterApiKey),
-            model = settings.openRouterModel.ifBlank { "openrouter/auto" },
+            model = settings.openRouterModel.ifBlank { DEFAULTS.openRouterModel },
             systemPrompt = systemPrompt,
             userMessage = userMessage,
-            stream = false,
+            stream = stream,
             extraHeaders = mapOf("X-Title" to "PromptOptimizer Android")
         )
         EngineType.ANTHROPIC -> anthropicRequest(
             apiKey = SecretsGuard.cleanGatewayKey(apiKeys.anthropicApiKey),
-            model = settings.anthropicModel.ifBlank { "claude-3-5-sonnet-latest" },
+            model = settings.anthropicModel.ifBlank { DEFAULTS.anthropicModel },
             systemPrompt = systemPrompt,
             userMessage = userMessage,
-            stream = false
+            stream = stream
         )
         EngineType.GEMINI -> geminiRequest(
             apiKey = SecretsGuard.cleanGatewayKey(apiKeys.geminiApiKey),
-            model = settings.geminiModel.ifBlank { "gemini-2.5-flash" },
+            model = settings.geminiModel.ifBlank { DEFAULTS.geminiModel },
             systemPrompt = systemPrompt,
             userMessage = userMessage,
-            stream = false
+            stream = stream
         )
         EngineType.OFFLINE -> throw IllegalStateException("Offline engine")
     }
@@ -347,9 +345,10 @@ class AiProviderClient {
         systemPrompt: String,
         userMessage: String,
         stream: Boolean,
-        extraHeaders: Map<String, String> = emptyMap()
+        extraHeaders: Map<String, String> = emptyMap(),
+        isKeyRequired: Boolean = true
     ): Request {
-        if (apiKey.isBlank()) throw IllegalStateException("API key is empty. Configure it in Settings.")
+        if (isKeyRequired && apiKey.isBlank()) throw IllegalStateException("API key is empty. Configure it in Settings.")
         val bodyObj = buildJsonObject {
             put("model", JsonPrimitive(model))
             put("stream", JsonPrimitive(stream))
@@ -366,9 +365,11 @@ class AiProviderClient {
         }
         val builder = Request.Builder()
             .url(url)
-            .addHeader("Authorization", "Bearer $apiKey")
             .addHeader("Content-Type", "application/json")
             .post(bodyObj.toString().toRequestBody(mediaType))
+        if (apiKey.isNotBlank()) {
+            builder.addHeader("Authorization", "Bearer $apiKey")
+        }
         if (stream) builder.addHeader("Accept", "text/event-stream")
         extraHeaders.forEach { (k, v) -> builder.addHeader(k, v) }
         return builder.build()
@@ -384,7 +385,7 @@ class AiProviderClient {
         if (apiKey.isBlank()) throw IllegalStateException("Anthropic API key is empty. Configure it in Settings.")
         val bodyObj = buildJsonObject {
             put("model", JsonPrimitive(model))
-            put("max_tokens", JsonPrimitive(2048))
+            put("max_tokens", JsonPrimitive(16000))
             put("stream", JsonPrimitive(stream))
             put("system", JsonPrimitive(systemPrompt))
             put("messages", buildJsonArray {
@@ -412,8 +413,12 @@ class AiProviderClient {
         stream: Boolean
     ): Request {
         if (apiKey.isBlank()) throw IllegalStateException("Gemini API key is empty. Configure it in Settings.")
+        val cleanModel = model.trim()
+        if (!Regex("^[A-Za-z0-9._-]{1,100}$").matches(cleanModel)) {
+            throw IllegalArgumentException("Invalid Gemini model ID.")
+        }
         val endpoint = if (stream) "streamGenerateContent?alt=sse" else "generateContent"
-        val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:$endpoint"
+        val url = "https://generativelanguage.googleapis.com/v1beta/models/$cleanModel:$endpoint"
         val bodyObj = buildJsonObject {
             put("systemInstruction", buildJsonObject {
                 put("parts", buildJsonArray {

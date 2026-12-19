@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PromptOptimizer — Web Companion Editor</title>
+  <meta name="description" content="Local-first web companion editor for PromptOptimizer Android and extension bundles: edit prompts, pin widget favorites, manage memory, test variables, and optimize offline.">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-badge" aria-hidden="true">PO</span>
+        <div>
+          <h1>PromptOptimizer Companion</h1>
+          <p class="subtitle">Local-first editor for Android &amp; Chrome extension v2 bundles</p>
+        </div>
+      </div>
+      <div class="actions">
+        <button id="themeToggleBtn" type="button" class="btn btn-secondary btn-sm" aria-label="Toggle color theme">Theme</button>
+        <label class="btn btn-secondary" for="bundleFileInput">
+          Import JSON
+          <input id="bundleFileInput" type="file" accept="application/json,.json" hidden>
+        </label>
+        <button id="exportBtn" type="button" class="btn btn-primary" disabled>Export v2 JSON</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <section id="dropZone" class="dropzone" aria-label="Drop PromptOptimizer backup file">
+      <div class="dropzone-row">
+        <div>
+          <p class="dropzone-title">Drop a <code>promptoptimizer-backup-*.json</code> file here, or start editing locally below.</p>
+          <p class="dropzone-note">100% browser-local (saved to <code>localStorage</code>). Zero uploads, zero tracking, zero API keys stored.</p>
+        </div>
+        <button id="resetDraftBtn" type="button" class="btn btn-secondary btn-sm">Clear Draft</button>
+      </div>
+      <p id="statusText" class="status" role="status" aria-live="polite">Ready — local browser workspace active.</p>
+    </section>
+
+    <section class="stats-grid" aria-label="Bundle summary">
+      <article class="stat-card">
+        <span class="stat-label">Prompt Library</span>
+        <strong id="statLibrary" class="stat-value">0</strong>
+      </article>
+      <article class="stat-card">
+        <span class="stat-label">Pinned (Widget)</span>
+        <strong id="statPinned" class="stat-value">0</strong>
+      </article>
+      <article class="stat-card">
+        <span class="stat-label">Memory Notes</span>
+        <strong id="statMemories" class="stat-value">0</strong>
+      </article>
+      <article class="stat-card">
+        <span class="stat-label">Frameworks</span>
+        <strong id="statFrameworks" class="stat-value">0</strong>
+      </article>
+      <article class="stat-card">
+        <span class="stat-label">Email Styles</span>
+        <strong id="statStyles" class="stat-value">0</strong>
+      </article>
+      <article class="stat-card">
+        <span class="stat-label">History</span>
+        <strong id="statHistory" class="stat-value">0</strong>
+      </article>
+    </section>
+
+    <section class="toolbar">
+      <div class="tabs" role="tablist" aria-label="Workspace sections">
+        <button type="button" class="tab is-active" role="tab" aria-selected="true" data-tab="library">Library</button>
+        <button type="button" class="tab" role="tab" aria-selected="false" data-tab="sandbox">Quick Optimizer</button>
+        <button type="button" class="tab" role="tab" aria-selected="false" data-tab="memories">Memory</button>
+        <button type="button" class="tab" role="tab" aria-selected="false" data-tab="frameworks">Frameworks</button>
+        <button type="button" class="tab" role="tab" aria-selected="false" data-tab="styles">Email Styles</button>
+        <button type="button" class="tab" role="tab" aria-selected="false" data-tab="history">History</button>
+      </div>
+      <div class="toolbar-right">
+        <input id="searchInput" class="search" type="search" placeholder="Search current section..." aria-label="Search current section">
+        <button id="newItemBtn" type="button" class="btn btn-primary btn-sm">+ New Entry</button>
+      </div>
+    </section>
+
+    <!-- Dynamic Editor Panel (for Create / Edit on active tab) -->
+    <section id="editorPanel" class="card editor-panel is-hidden" aria-label="Item editor"></section>
+
+    <!-- Offline Quick Optimizer Sandbox -->
+    <section id="sandboxPanel" class="card sandbox-panel is-hidden" aria-label="Offline Prompt Optimizer Sandbox">
+      <div class="card-head">
+        <div>
+          <h2>Offline Prompt Optimizer &amp; Quality Scorer</h2>
+          <p class="hint">Score any prompt draft locally, apply a framework structure, and save straight to your Library.</p>
+        </div>
+        <span id="sandboxScoreBadge" class="score-badge">Score —</span>
+      </div>
+
+      <div class="sandbox-grid">
+        <div class="field-group">
+          <label class="field-label" for="sandboxDraft">Draft Prompt</label>
+          <textarea id="sandboxDraft" rows="6" maxlength="10000" placeholder="Write or paste a rough prompt to score and optimize..."></textarea>
+          <div id="sandboxTraits" class="chip-row"></div>
+          <div class="form-actions">
+            <select id="sandboxFramework" class="select-input" aria-label="Select optimization framework"></select>
+            <button id="sandboxRunBtn" type="button" class="btn btn-primary">Optimize Offline</button>
+          </div>
+        </div>
+
+        <div class="field-group">
+          <label class="field-label" for="sandboxOutput">Optimized Output</label>
+          <textarea id="sandboxOutput" rows="6" maxlength="16000" placeholder="Your structured prompt will appear here..."></textarea>
+          <div class="form-actions">
+            <button id="sandboxCopyBtn" type="button" class="btn btn-secondary">Copy Result</button>
+            <button id="sandboxSaveBtn" type="button" class="btn btn-primary">Save to Library</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Active Filter Bar (e.g., Library Favorites / Memory Project filter) -->
+    <div id="subFilterBar" class="chip-row"></div>
+
+    <!-- Main Cards List -->
+    <section id="contentList" class="card-list" aria-live="polite"></section>
+
+    <section class="card info-card">
+      <h2>Android Sync Workflow (<code>BackupBundleV2</code>)</h2>
+      <p class="hint">Star prompts here to add the <code>Favorite</code> label — after importing on Android via <strong>Settings &rarr; Backup &amp; Extension Portability &rarr; Import JSON</strong>, starred prompts automatically pin to your Android Home Screen Widget.</p>
+      <p class="deploy-note">Deploy hosting anytime with: <code>firebase deploy --only hosting --project prompt-e0dc6</code></p>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <span>PromptOptimizer Companion &middot; Firebase Project <code>prompt-e0dc6</code> &middot; Android Package <code>com.aistudio.promptoptimizer.qxvmkp</code></span>
+  </footer>
+
+  <script src="/app.js" type="module"></script>
+</body>
+</html>

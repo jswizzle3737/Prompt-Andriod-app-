@@ -82,6 +82,7 @@ class QuickLibrarySheetActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
+        val prefillEntryId = intent?.getStringExtra(EXTRA_PREFILL_ENTRY_ID)?.trim().orEmpty()
         val repository = PromptRepository(applicationContext)
 
         setContent {
@@ -89,10 +90,14 @@ class QuickLibrarySheetActivity : ComponentActivity() {
             var isInitialized by remember { mutableStateOf(false) }
             var query by remember { mutableStateOf("") }
             var results by remember { mutableStateOf<List<LibraryEntry>>(emptyList()) }
+            var initialPrefillEntry by remember { mutableStateOf<LibraryEntry?>(null) }
 
             LaunchedEffect(Unit) {
                 repository.initialize()
                 settings = repository.getCurrentSettings()
+                if (prefillEntryId.isNotEmpty()) {
+                    initialPrefillEntry = repository.getLibraryById(prefillEntryId)
+                }
                 isInitialized = true
             }
 
@@ -109,15 +114,20 @@ class QuickLibrarySheetActivity : ComponentActivity() {
                 }
             }
 
-            PromptOptimizerTheme(themeId = settings.themeId) {
+            PromptOptimizerTheme(settings = settings) {
                 QuickLibrarySheetContent(
                     query = query,
                     results = results,
+                    initialPrefillEntry = initialPrefillEntry,
                     onQueryChange = { query = it },
                     onDismiss = { finish() }
                 )
             }
         }
+    }
+
+    companion object {
+        const val EXTRA_PREFILL_ENTRY_ID = "extra_prefill_entry_id"
     }
 }
 
@@ -125,6 +135,7 @@ class QuickLibrarySheetActivity : ComponentActivity() {
 private fun QuickLibrarySheetContent(
     query: String,
     results: List<LibraryEntry>,
+    initialPrefillEntry: LibraryEntry?,
     onQueryChange: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -132,6 +143,11 @@ private fun QuickLibrarySheetContent(
     val view = LocalView.current
     val ext = LocalExtendedColors.current
     var fillingEntry by remember { mutableStateOf<LibraryEntry?>(null) }
+    LaunchedEffect(initialPrefillEntry) {
+        if (initialPrefillEntry != null && fillingEntry == null) {
+            fillingEntry = initialPrefillEntry
+        }
+    }
     val varValues = remember(fillingEntry?.id) { mutableStateMapOf<String, String>() }
 
     fun copyAndClose(label: String, text: String) {
@@ -181,7 +197,10 @@ private fun QuickLibrarySheetContent(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Icon(
                             imageVector = Icons.Outlined.Bookmarks,
                             contentDescription = null,
@@ -252,7 +271,7 @@ private fun QuickLibrarySheetContent(
                         value = query,
                         onValueChange = onQueryChange,
                         leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-                        placeholder = { Text("Instant FTS search prompts & tags…") },
+                        placeholder = { Text("Search saved prompts") },
                         singleLine = true,
                         modifier = Modifier
                             .fillMaxWidth()

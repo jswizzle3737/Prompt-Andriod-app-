@@ -123,7 +123,7 @@ class ProcessTextActivity : ComponentActivity() {
                 apiKeys = repository.getApiKeys()
             }
 
-            PromptOptimizerTheme(themeId = settings.themeId) {
+            PromptOptimizerTheme(settings = settings) {
                 ProcessTextSheet(
                     selectedText = selectedText,
                     isReadOnly = isReadOnly,
@@ -160,7 +160,7 @@ private fun ProcessTextSheet(
     val ext = LocalExtendedColors.current
     val activeEngine = remember(settings.engineId) { EngineType.fromId(settings.engineId) }
 
-    var isEmailMode by remember { mutableStateOf(SmartShareDetector.looksLikeEmail(selectedText)) }
+    var isEmailMode by remember { mutableStateOf(settings.emailEnabled && SmartShareDetector.looksLikeEmail(selectedText)) }
     var selectedFrameworkId by remember { mutableStateOf("auto") }
     var outputText by remember { mutableStateOf("") }
     var isRunning by remember { mutableStateOf(false) }
@@ -356,8 +356,8 @@ private fun ProcessTextSheet(
                     }
                 }
 
-                // Mode Switch: Optimize vs Email Reply
-                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                // Mode Switch: Optimize vs Email Reply (Email only when switched on in Settings)
+                if (settings.emailEnabled) SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                     SegmentedButton(
                         selected = !isEmailMode,
                         onClick = { isEmailMode = false; runLocalInstant(null) },

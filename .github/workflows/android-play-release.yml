@@ -1,0 +1,149 @@
+name: Android verification and signed Play bundle
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v5
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+      - name: Prepare Android SDK and build files
+        run: |
+          sdkmanager "platforms;android-37.1"
+          chmod +x gradlew
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair -keystore debug.keystore -storepass android -keypass android \
+              -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+      - name: Verify registered application identity
+        run: |
+          grep -Eq '^[[:space:]]*applicationId = "com\.aistudio\.promptoptimizer\.qxvmkp"[[:space:]]*$' app/build.gradle.kts
+          grep -Eq '^[[:space:]]*namespace = "com\.example"[[:space:]]*$' app/build.gradle.kts
+      - name: Compile, lint, and test
+        run: ./gradlew --no-daemon :app:assembleDebug :app:lintDebug :app:testDebugUnitTest
+      - name: Keep verified debug APK for installation testing
+        uses: actions/upload-artifact@v6
+        with:
+          name: promptoptimizer-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
+
+  signed-release:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v5
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+      - name: Prepare Android SDK
+        run: |
+          sdkmanager "platforms;android-37.1"
+          chmod +x gradlew
+      - name: Build and verify signed release
+        shell: bash
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          export LC_ALL=C.UTF-8
+          for name in RELEASE_KEYSTORE_BASE64 RELEASE_KEYSTORE_PASSWORD RELEASE_KEY_ALIAS RELEASE_KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Missing signing secret: $name"
+              exit 1
+            fi
+          done
+          umask 077
+          export RELEASE_KEYSTORE_PATH="$RUNNER_TEMP/promptoptimizer-upload.keystore"
+          trap 'rm -f "$RELEASE_KEYSTORE_PATH"' EXIT
+          printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 --decode > "$RELEASE_KEYSTORE_PATH"
+          unset RELEASE_KEYSTORE_BASE64
+          expected="$(keytool -list -v -keystore "$RELEASE_KEYSTORE_PATH" -storepass:env RELEASE_KEYSTORE_PASSWORD -alias "$RELEASE_KEY_ALIAS" | awk '/SHA256:/{print $2; exit}')"
+          test -n "$expected"
+          ./gradlew --no-daemon :app:bundleRelease :app:lintRelease
+          bundle=app/build/outputs/bundle/release/app-release.aab
+          test -s "$bundle"
+          jarsigner -verify "$bundle" > "$RUNNER_TEMP/aab-signature-verification.txt"
+          grep -Fq 'jar verified.' "$RUNNER_TEMP/aab-signature-verification.txt"
+          actual="$(keytool -printcert -jarfile "$bundle" | awk '/SHA256:/{print $2; exit}')"
+          test "$expected" = "$actual"
+          printf '%s\n' "Upload certificate SHA-256: $actual" >> "$RUNNER_TEMP/aab-signature-verification.txt"
+          sha256sum "$bundle" > "$RUNNER_TEMP/aab-sha256.txt"
+      - name: Keep signed Play upload artifact and verification
+        uses: actions/upload-artifact@v6
+        with:
+          name: promptoptimizer-signed-play-bundle
+          path: |
+            app/build/outputs/bundle/release/app-release.aab
+            ${{ runner.temp }}/aab-signature-verification.txt
+            ${{ runner.temp }}/aab-sha256.txt
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload to Play internal testing
+        shell: bash
+        env:
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          PACKAGE_NAME: com.aistudio.promptoptimizer.qxvmkp
+        run: |
+          set -euo pipefail
+          if [ -z "$PLAY_SERVICE_ACCOUNT_JSON" ]; then
+            echo "::notice::PLAY_SERVICE_ACCOUNT_JSON not set; skipped Play upload. Upload the artifact by hand."
+            exit 0
+          fi
+          umask 077
+          key="$RUNNER_TEMP/play-key.pem"
+          trap 'rm -f "$key"' EXIT
+          jq -r .private_key <<<"$PLAY_SERVICE_ACCOUNT_JSON" > "$key"
+          email="$(jq -r .client_email <<<"$PLAY_SERVICE_ACCOUNT_JSON")"
+          b64() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
+          now="$(date +%s)"
+          header="$(printf '{"alg":"RS256","typ":"JWT"}' | b64)"
+          claims="$(jq -cn --arg iss "$email" --argjson iat "$now" '{iss:$iss,scope:"https://www.googleapis.com/auth/androidpublisher",aud:"https://oauth2.googleapis.com/token",iat:$iat,exp:($iat+600)}' | b64)"
+          sig="$(printf '%s.%s' "$header" "$claims" | openssl dgst -sha256 -sign "$key" | b64)"
+          token="$(curl -sS --fail-with-body https://oauth2.googleapis.com/token \
+            --data-urlencode grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer \
+            --data-urlencode "assertion=$header.$claims.$sig" | jq -r .access_token)"
+          echo "::add-mask::$token"
+          api="https://androidpublisher.googleapis.com/androidpublisher/v3/applications/$PACKAGE_NAME/edits"
+          auth=(-H "Authorization: Bearer $token")
+          edit="$(curl -sS --fail-with-body -X POST "${auth[@]}" "$api" | jq -r .id)"
+          code="$(curl -sS --fail-with-body -X POST "${auth[@]}" -H 'Content-Type: application/octet-stream' \
+            --data-binary @app/build/outputs/bundle/release/app-release.aab \
+            "https://androidpublisher.googleapis.com/upload/androidpublisher/v3/applications/$PACKAGE_NAME/edits/$edit/bundles?uploadType=media" | jq -r .versionCode)"
+          jq -n --arg code "$code" '{track:"internal",releases:[{versionCodes:[$code],status:"completed"}]}' |
+            curl -sS --fail-with-body -X PUT "${auth[@]}" -H 'Content-Type: application/json' --data-binary @- "$api/$edit/tracks/internal" > /dev/null
+          curl -sS --fail-with-body -X POST "${auth[@]}" "$api/$edit:commit" > /dev/null
+          echo "::notice::Released versionCode $code to Play internal testing."
