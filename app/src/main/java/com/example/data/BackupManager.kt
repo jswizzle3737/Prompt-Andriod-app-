@@ -89,8 +89,7 @@ object BackupManager {
             val decoded = json.decodeFromString<BackupBundleV2>(plain)
             if (decoded.library.isNotEmpty() || decoded.memoryProjects.isNotEmpty() ||
                 decoded.memoryEntries.isNotEmpty() || decoded.frameworks.isNotEmpty() ||
-                decoded.emailStyles.isNotEmpty() || decoded.history.isNotEmpty() ||
-                decoded.schemaVersion >= 2
+                decoded.emailStyles.isNotEmpty() || decoded.history.isNotEmpty()
             ) {
                 return decoded
             }

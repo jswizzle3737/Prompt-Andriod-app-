@@ -6,6 +6,8 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import com.example.model.ProviderApiKeys
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -40,6 +42,7 @@ class SecureKeyVault(private val context: Context) {
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val vaultFile: File get() = File(context.filesDir, "keystore_api_vault.bin")
+    private val vaultMutex = Mutex()
 
     companion object {
         private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
@@ -51,6 +54,7 @@ class SecureKeyVault(private val context: Context) {
         private const val MAX_KDF_ITERATIONS = 600_000
     }
 
+    @Synchronized
     private fun getOrCreateKeyStoreKey(): SecretKey {
         val keyStore = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
         val existing = keyStore.getKey(KEY_ALIAS, null) as? SecretKey
@@ -72,6 +76,7 @@ class SecureKeyVault(private val context: Context) {
     }
 
     suspend fun saveKeys(keys: ProviderApiKeys) = withContext(Dispatchers.IO) {
+        vaultMutex.withLock {
         val plainBytes = json.encodeToString(keys).toByteArray(Charsets.UTF_8)
         val cipher = Cipher.getInstance(AES_GCM_MODE)
         cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKeyStoreKey())
@@ -89,9 +94,11 @@ class SecureKeyVault(private val context: Context) {
             vaultFile.writeBytes(payload)
             tmp.delete()
         }
+        }
     }
 
     suspend fun loadKeys(): ProviderApiKeys = withContext(Dispatchers.IO) {
+        vaultMutex.withLock {
         if (!vaultFile.exists()) return@withContext ProviderApiKeys()
         runCatching {
             val payload = vaultFile.readBytes()
@@ -106,6 +113,7 @@ class SecureKeyVault(private val context: Context) {
             val plain = cipher.doFinal(cipherBytes).toString(Charsets.UTF_8)
             json.decodeFromString<ProviderApiKeys>(plain)
         }.getOrDefault(ProviderApiKeys())
+        }
     }
 
     fun encryptWithPassphrase(plainText: String, passphrase: String): String {
@@ -149,10 +157,12 @@ class SecureKeyVault(private val context: Context) {
         val chars = passphrase.toCharArray()
         val factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
         val spec = PBEKeySpec(chars, salt, iterations, 256)
+        var bytes: ByteArray? = null
         return try {
-            val bytes = factory.generateSecret(spec).encoded
+            bytes = factory.generateSecret(spec).encoded
             SecretKeySpec(bytes, "AES")
         } finally {
+            bytes?.fill(0)
             spec.clearPassword()
             chars.fill('\u0000')
         }
