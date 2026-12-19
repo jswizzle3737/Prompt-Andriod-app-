@@ -419,6 +419,8 @@ private fun PromptOptimizerShell(
                                 onSelectIntensity = viewModel::selectIntensity,
                                 onSelectTargetProfile = viewModel::selectTargetProfile,
                                 onSelectProfile = viewModel::selectProfile,
+                                onSelectOutputLanguage = viewModel::selectOutputLanguage,
+                                onResetOptions = viewModel::resetOptimizeOptions,
                                 onSelectDiffViewMode = viewModel::setDiffViewMode,
                                 onAcceptResult = viewModel::acceptOptimizedResult,
                                 onRevertResult = viewModel::revertToOriginalDraft,

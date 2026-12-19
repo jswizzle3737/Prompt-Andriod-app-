@@ -447,24 +447,64 @@ class AppViewModel(
         _studio.value = snapshot.copy(isOptimizing = false, isStreaming = false)
     }
 
+    // Options chosen on the Optimize screen are remembered as the defaults for next time.
+    private fun rememberOption(change: (AppSettings) -> AppSettings) {
+        viewModelScope.launch { repository.updateSettings(change) }
+    }
+
     fun selectFramework(id: String) {
         _studio.update { it.copy(selectedFrameworkId = id) }
+        rememberOption { it.copy(defaultFrameworkId = id) }
     }
 
     fun selectMode(id: String) {
         _studio.update { it.copy(selectedModeId = id) }
+        rememberOption { it.copy(modeId = id) }
     }
 
     fun selectIntensity(intensity: OptimizationIntensity) {
         _studio.update { it.copy(selectedIntensity = intensity) }
+        rememberOption { it.copy(intensityId = intensity.id) }
     }
 
     fun selectTargetProfile(id: String) {
         _studio.update { it.copy(selectedTargetProfileId = id) }
+        rememberOption { it.copy(targetProfileId = id) }
     }
 
     fun selectProfile(id: String) {
         _studio.update { it.copy(selectedProfileId = id) }
+        rememberOption { it.copy(activeProfileId = id) }
+    }
+
+    fun selectOutputLanguage(language: String) {
+        _studio.update { it.copy(outputLanguage = language) }
+        rememberOption { it.copy(outputLanguage = language) }
+    }
+
+    /** Puts every option back to its default, here and in the saved defaults. */
+    fun resetOptimizeOptions() {
+        _studio.update {
+            it.copy(
+                selectedFrameworkId = "auto",
+                selectedModeId = "auto",
+                selectedIntensity = OptimizationIntensity.BALANCED,
+                selectedTargetProfileId = "",
+                selectedProfileId = "",
+                outputLanguage = "Auto",
+                attachedMemoryIds = emptySet()
+            )
+        }
+        rememberOption {
+            it.copy(
+                defaultFrameworkId = "auto",
+                modeId = "auto",
+                intensityId = OptimizationIntensity.BALANCED.id,
+                targetProfileId = "",
+                activeProfileId = "",
+                outputLanguage = "Auto"
+            )
+        }
     }
 
     fun setDiffViewMode(mode: DiffViewMode) {

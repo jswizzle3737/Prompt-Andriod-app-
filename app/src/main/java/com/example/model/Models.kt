@@ -51,19 +51,19 @@ enum class OptimizationIntensity(
     LIGHT(
         "light",
         "Light",
-        "Minimal edits; keep the original wording where it still works.",
+        "Small fixes only. Keeps your wording where it already works.",
         "Make only minimal changes. Keep the draft's wording, order and structure where they still work, and fix only what is unclear or missing."
     ),
     BALANCED(
         "balanced",
         "Balanced",
-        "Improve clarity and completeness without gratuitous restructuring.",
+        "Clearer and more complete, without reorganizing it.",
         ""
     ),
     AGGRESSIVE(
         "aggressive",
-        "Aggressive",
-        "Reconstruct freely while preserving every requirement.",
+        "Thorough",
+        "Rewrite freely while keeping every requirement.",
         "You may restructure and rewrite the draft substantially, including its order and format, provided every requirement and every verbatim token in the original survives."
     );
 
