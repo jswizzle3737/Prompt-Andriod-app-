@@ -95,7 +95,10 @@ class AiProviderClient {
 
     private val json = Json { ignoreUnknownKeys = true }
     private val mediaType = "application/json; charset=utf-8".toMediaType()
-    private val baseClient = OkHttpClient.Builder().build()
+    private val baseClient = OkHttpClient.Builder()
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .build()
 
     private fun buildClient(timeoutSec: Int, enforcePiiRedaction: Boolean): OkHttpClient {
         val clamped = timeoutSec.coerceIn(10, 120).toLong()
