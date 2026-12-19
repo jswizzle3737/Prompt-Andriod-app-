@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PromptOptimizer — Extension Companion Dashboard</title>
+  <meta name="description" content="Local-first companion dashboard for inspecting, searching, filling variables, and exporting PromptOptimizer JSON backup bundles.">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-badge" aria-hidden="true">PO</span>
+        <div>
+          <h1>PromptOptimizer Companion</h1>
+          <p class="subtitle">Local-first dashboard for Android &amp; Chrome extension bundles</p>
+        </div>
+      </div>
+      <div class="actions">
+        <label class="btn btn-primary" for="bundleFileInput">
+          Import Bundle JSON
+          <input id="bundleFileInput" type="file" accept="application/json,.json" hidden>
+        </label>
+        <button id="exportBtn" type="button" class="btn btn-secondary" disabled>Export v2 JSON</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <section id="dropZone" class="dropzone" aria-label="Drop PromptOptimizer backup file">
+      <p class="dropzone-title">Drop a <code>promptoptimizer-backup-*.json</code> file here, or click <strong>Import Bundle JSON</strong>.</p>
+      <p class="dropzone-note">Everything is parsed 100% locally in your browser. Zero uploads, zero tracking, zero API keys stored.</p>
+      <p id="statusText" class="status" role="status" aria-live="polite">No bundle loaded — showing schema overview.</p>
+    </section>
+
+    <section class="stats-grid" aria-label="Bundle summary">
+      <article class="stat-card">
+        <span class="stat-label">Prompt Library</span>
+        <strong id="statLibrary" class="stat-value">0</strong>
+      </article>
+      <article class="stat-card">
+        <span class="stat-label">Memory Projects</span>
+        <strong id="statProjects" class="stat-value">0</strong>
+      </article>
+      <article class="stat-card">
+        <span class="stat-label">Memory Entries</span>
+        <strong id="statMemories" class="stat-value">0</strong>
+      </article>
+      <article class="stat-card">
+        <span class="stat-label">Frameworks</span>
+        <strong id="statFrameworks" class="stat-value">0</strong>
+      </article>
+      <article class="stat-card">
+        <span class="stat-label">Email Styles</span>
+        <strong id="statStyles" class="stat-value">0</strong>
+      </article>
+      <article class="stat-card">
+        <span class="stat-label">History</span>
+        <strong id="statHistory" class="stat-value">0</strong>
+      </article>
+    </section>
+
+    <section class="toolbar">
+      <div class="tabs" role="tablist" aria-label="Bundle sections">
+        <button type="button" class="tab is-active" role="tab" aria-selected="true" data-tab="library">Library</button>
+        <button type="button" class="tab" role="tab" aria-selected="false" data-tab="memories">Memory</button>
+        <button type="button" class="tab" role="tab" aria-selected="false" data-tab="frameworks">Frameworks</button>
+        <button type="button" class="tab" role="tab" aria-selected="false" data-tab="styles">Email Styles</button>
+        <button type="button" class="tab" role="tab" aria-selected="false" data-tab="history">History</button>
+      </div>
+      <input id="searchInput" class="search" type="search" placeholder="Search current section..." aria-label="Search current section">
+    </section>
+
+    <section id="contentList" class="card-list" aria-live="polite"></section>
+
+    <section class="card info-card">
+      <h2>Create a Prompt Entry</h2>
+      <form id="addPromptForm" class="add-form">
+        <div class="form-row">
+          <input id="newTitle" type="text" maxlength="120" required placeholder="Title (e.g. PR Code Review)" aria-label="Prompt title">
+          <input id="newLabels" type="text" maxlength="120" placeholder="Labels (comma-separated)" aria-label="Prompt labels">
+        </div>
+        <textarea id="newBody" rows="4" maxlength="10000" required placeholder="Write your prompt template. Use {{variable}} placeholders for quick filling." aria-label="Prompt text"></textarea>
+        <div class="form-actions">
+          <button type="submit" class="btn btn-primary">Add to Library</button>
+          <span class="hint">Export to v2 JSON and import via Settings &rarr; Backup &amp; Extension Portability on Android.</span>
+        </div>
+      </form>
+    </section>
+
+    <section class="card info-card">
+      <h2>Compatible Schema (<code>BackupBundleV2</code>)</h2>
+      <p>Matches the Android app's SAF JSON bundle format (<code>schemaVersion: 2</code>) and browser extension exports:</p>
+      <ul class="schema-list">
+        <li><code>promptcraft_library</code> — Prompt Library templates with <code>{{variable}}</code> placeholders</li>
+        <li><code>promptcraft_frameworks</code> — Custom optimization frameworks</li>
+        <li><code>memoryProjects</code> &amp; <code>memoryEntries</code> — Project context notes</li>
+        <li><code>emailStyles</code> — Saved reply style presets and samples</li>
+        <li><code>history</code> — Redacted optimization history records</li>
+      </ul>
+      <p class="deploy-note">Deploy hosting anytime with: <code>firebase deploy --only hosting --project prompt-e0dc6</code></p>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <span>PromptOptimizer Companion &middot; Firebase Project <code>prompt-e0dc6</code> &middot; Android Package <code>com.aistudio.promptoptimizer.qxvmkp</code></span>
+  </footer>
+
+  <script src="/app.js" type="module"></script>
+</body>
+</html>
