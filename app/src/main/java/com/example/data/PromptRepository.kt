@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import androidx.room.withTransaction
 import com.example.data.db.DraftSnapshotEntity
 import com.example.data.db.EmailStyleEntity
 import com.example.data.db.FrameworkEntity
@@ -19,8 +20,7 @@ import com.example.domain.PromptEngine
 import com.example.domain.SecretsGuard
 import com.example.model.AppSettings
 import com.example.model.BackupConflictStrategy
-import com.example.model.DEFAULT_ANTHROPIC_MODEL
-import com.example.model.RETIRED_ANTHROPIC_MODELS
+import com.example.model.withRetiredModelsReplaced
 import com.example.model.EmailStylePreset
 import com.example.model.EmailStyleSample
 import com.example.model.HistoryEntry
@@ -94,8 +94,9 @@ class PromptRepository(private val context: Context) {
 
     suspend fun initialize() = withContext(Dispatchers.IO) {
         migrateLegacyPlaintextKeysIfNeeded()
-        if (getCurrentSettings().provider.anthropicModel in RETIRED_ANTHROPIC_MODELS) {
-            updateSettings { it.copy(provider = it.provider.copy(anthropicModel = DEFAULT_ANTHROPIC_MODEL)) }
+        val provider = getCurrentSettings().provider
+        if (provider.withRetiredModelsReplaced() != provider) {
+            updateSettings { it.copy(provider = it.provider.withRetiredModelsReplaced()) }
         }
         _apiKeys.value = vault.loadKeys()
         migrateLegacyJsonFilesIfNeeded()
@@ -433,6 +434,8 @@ class PromptRepository(private val context: Context) {
         passphrase: String? = null
     ): ImportSummary = withContext(Dispatchers.IO) {
         val bundle = BackupManager.parseBundle(rawText, vault, passphrase)
+        // One transaction: a failure mid-import rolls back instead of leaving half a backup applied.
+        val summary = db.withTransaction {
         var libCount = 0
         var projCount = 0
         var memCount = 0
@@ -473,7 +476,8 @@ class PromptRepository(private val context: Context) {
             val existing = existingMems[mem.id]
             val targetId = BackupManager.resolveConflictId(mem.id, existing != null, strategy)
             val resolvedProject = projectIdMap[mem.projectId] ?: mem.projectId
-            if (targetId == null || resolvedProject.isBlank()) {
+            // A memory whose project exists nowhere would be saved but never shown.
+            if (targetId == null || resolvedProject !in existingProjIds && resolvedProject !in projectIdMap.values) {
                 skipped++
             } else {
                 val entity = mem.copy(id = targetId, projectId = resolvedProject)
@@ -518,10 +522,12 @@ class PromptRepository(private val context: Context) {
             }
         }
 
-        if (libCount > 0) {
+        ImportSummary(libCount, projCount, memCount, fwCount, styleCount, histCount, skipped)
+        }
+        if (summary.libraryImported > 0) {
             PromptHomeWidgetProvider.requestUpdate(context)
         }
-        ImportSummary(libCount, projCount, memCount, fwCount, styleCount, histCount, skipped)
+        summary
     }
 
     // --- Entity Mappers ---

@@ -50,7 +50,8 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -73,6 +74,11 @@ android {
         compose = true
         buildConfig = true
     }
+}
+
+ksp {
+    // Committed schema JSON lets future versions write and test real Room migrations.
+    arg("room.schemaLocation", "$projectDir/schemas")
 }
 
 dependencies {
