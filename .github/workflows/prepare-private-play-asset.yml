@@ -63,11 +63,11 @@ jobs:
           grep -Fq 'jar verified.' "$RUNNER_TEMP/verified-aab.txt"
           fingerprint="$(keytool -printcert -jarfile "$bundle" | awk '/SHA256:/{print $2; exit}' | tr -d ':' | tr '[:upper:]' '[:lower:]')"
           test "$fingerprint" = "5681fd2183f7af6f5a841f13dff28f79e9a101e795e9037e8162a94196584fa2"
-          cp "$bundle" "$RUNNER_TEMP/PromptOptimizer-3.1.0-build4.aab"
-          printf '%s  %s\n' "$actual_hash" "PromptOptimizer-3.1.0-build4.aab" > "$RUNNER_TEMP/PromptOptimizer-3.1.0-build4.aab.sha256"
+          cp "$bundle" "$RUNNER_TEMP/PromptOptimizer-3.1.0-build5.aab"
+          printf '%s  %s\n' "$actual_hash" "PromptOptimizer-3.1.0-build5.aab" > "$RUNNER_TEMP/PromptOptimizer-3.1.0-build5.aab.sha256"
       - name: Retain app bundle in unpublished private GitHub draft
         shell: bash
         run: |
           set -euo pipefail
-          tag="play-internal-3.1.0-build4-${COMMIT_SHA:0:12}"
-          gh release create "$tag"             "$RUNNER_TEMP/PromptOptimizer-3.1.0-build4.aab"             "$RUNNER_TEMP/PromptOptimizer-3.1.0-build4.aab.sha256"             --repo "$GITHUB_REPOSITORY" --draft --target "$COMMIT_SHA"             --title "PromptOptimizer 3.1.0 — internal Play upload"             --notes "Verified signed Android App Bundle for internal testing only. Source commit: $COMMIT_SHA; successful workflow run: $RUN_ID. This GitHub draft does not publish the app to Google Play."
+          tag="play-internal-3.1.0-build5-${COMMIT_SHA:0:12}"
+          gh release create "$tag"             "$RUNNER_TEMP/PromptOptimizer-3.1.0-build5.aab"             "$RUNNER_TEMP/PromptOptimizer-3.1.0-build5.aab.sha256"             --repo "$GITHUB_REPOSITORY" --draft --target "$COMMIT_SHA"             --title "PromptOptimizer 3.1.0 — internal Play upload"             --notes "Verified signed Android App Bundle for internal testing only. Source commit: $COMMIT_SHA; successful workflow run: $RUN_ID. This GitHub draft does not publish the app to Google Play."
