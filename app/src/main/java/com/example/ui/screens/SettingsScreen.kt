@@ -27,6 +27,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.outlined.Clear
 import androidx.compose.material.icons.outlined.CloudQueue
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
@@ -37,6 +38,8 @@ import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Upload
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.material3.AlertDialog
@@ -68,6 +71,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.data.ImportSummary
 import com.example.model.AppSettings
@@ -127,6 +131,12 @@ fun SettingsScreen(
     var pendingExportPassphrase by remember { mutableStateOf("") }
     var pendingImportRaw by remember { mutableStateOf<String?>(null) }
     var pendingImportEncrypted by remember { mutableStateOf(false) }
+
+    var showFreeLlmKey by remember { mutableStateOf(false) }
+    var showGeminiKey by remember { mutableStateOf(false) }
+    var showOpenAiKey by remember { mutableStateOf(false) }
+    var showAnthropicKey by remember { mutableStateOf(false) }
+    var showOpenRouterKey by remember { mutableStateOf(false) }
 
     LaunchedEffect(settings.provider) { providerDraft = settings.provider }
     LaunchedEffect(apiKeys) { keysDraft = apiKeys }
@@ -339,10 +349,33 @@ fun SettingsScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         EngineType.entries.forEach { engine ->
+                            val hasKey = when (engine) {
+                                EngineType.OFFLINE -> true
+                                EngineType.FREELMAPI -> keysDraft.freeLlmApiKey.isNotBlank() || providerDraft.freeLlmApiUrl.isNotBlank()
+                                EngineType.GEMINI -> keysDraft.geminiApiKey.isNotBlank()
+                                EngineType.OPENAI -> keysDraft.openAiApiKey.isNotBlank()
+                                EngineType.ANTHROPIC -> keysDraft.anthropicApiKey.isNotBlank()
+                                EngineType.OPENROUTER -> keysDraft.openRouterApiKey.isNotBlank()
+                            }
                             FilterChip(
                                 selected = activeEngine == engine,
                                 onClick = { onSelectEngine(engine) },
-                                label = { Text(engine.label) },
+                                label = {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(engine.label)
+                                        if (hasKey && engine != EngineType.OFFLINE) {
+                                            Icon(
+                                                Icons.Default.Check,
+                                                contentDescription = "Key configured",
+                                                modifier = Modifier.size(13.dp),
+                                                tint = if (activeEngine == engine) MaterialTheme.colorScheme.primary else ext.success
+                                            )
+                                        }
+                                    }
+                                },
                                 modifier = Modifier.testTag("engine_chip_${engine.id}")
                             )
                         }
@@ -361,14 +394,31 @@ fun SettingsScreen(
                                 value = providerDraft.freeLlmApiUrl,
                                 onValueChange = { providerDraft = providerDraft.copy(freeLlmApiUrl = it) },
                                 label = { Text("Gateway Base URL") },
+                                supportingText = { Text("Accepts local http://127.0.0.1:11434 (Ollama, LM Studio) or remote HTTPS proxies.") },
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth()
                             )
                             OutlinedTextField(
                                 value = keysDraft.freeLlmApiKey,
                                 onValueChange = { keysDraft = keysDraft.copy(freeLlmApiKey = it) },
-                                label = { Text("FreeLLMAPI Unified Key (Keystore Encrypted)") },
-                                visualTransformation = PasswordVisualTransformation(),
+                                label = { Text("Unified API Key (Optional for local)") },
+                                visualTransformation = if (showFreeLlmKey) VisualTransformation.None else PasswordVisualTransformation(),
+                                trailingIcon = {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (keysDraft.freeLlmApiKey.isNotEmpty()) {
+                                            IconButton(onClick = { keysDraft = keysDraft.copy(freeLlmApiKey = "") }) {
+                                                Icon(Icons.Outlined.Clear, contentDescription = "Clear key", modifier = Modifier.size(18.dp))
+                                            }
+                                        }
+                                        IconButton(onClick = { showFreeLlmKey = !showFreeLlmKey }) {
+                                            Icon(
+                                                if (showFreeLlmKey) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                                contentDescription = if (showFreeLlmKey) "Hide key" else "Show key",
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                },
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth()
                             )
@@ -385,7 +435,23 @@ fun SettingsScreen(
                                 value = keysDraft.geminiApiKey,
                                 onValueChange = { keysDraft = keysDraft.copy(geminiApiKey = it) },
                                 label = { Text("Gemini API Key (Keystore Encrypted)") },
-                                visualTransformation = PasswordVisualTransformation(),
+                                visualTransformation = if (showGeminiKey) VisualTransformation.None else PasswordVisualTransformation(),
+                                trailingIcon = {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (keysDraft.geminiApiKey.isNotEmpty()) {
+                                            IconButton(onClick = { keysDraft = keysDraft.copy(geminiApiKey = "") }) {
+                                                Icon(Icons.Outlined.Clear, contentDescription = "Clear key", modifier = Modifier.size(18.dp))
+                                            }
+                                        }
+                                        IconButton(onClick = { showGeminiKey = !showGeminiKey }) {
+                                            Icon(
+                                                if (showGeminiKey) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                                contentDescription = if (showGeminiKey) "Hide key" else "Show key",
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                },
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth()
                             )
@@ -402,7 +468,23 @@ fun SettingsScreen(
                                 value = keysDraft.openAiApiKey,
                                 onValueChange = { keysDraft = keysDraft.copy(openAiApiKey = it) },
                                 label = { Text("OpenAI API Key (Keystore Encrypted)") },
-                                visualTransformation = PasswordVisualTransformation(),
+                                visualTransformation = if (showOpenAiKey) VisualTransformation.None else PasswordVisualTransformation(),
+                                trailingIcon = {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (keysDraft.openAiApiKey.isNotEmpty()) {
+                                            IconButton(onClick = { keysDraft = keysDraft.copy(openAiApiKey = "") }) {
+                                                Icon(Icons.Outlined.Clear, contentDescription = "Clear key", modifier = Modifier.size(18.dp))
+                                            }
+                                        }
+                                        IconButton(onClick = { showOpenAiKey = !showOpenAiKey }) {
+                                            Icon(
+                                                if (showOpenAiKey) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                                contentDescription = if (showOpenAiKey) "Hide key" else "Show key",
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                },
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth()
                             )
@@ -419,7 +501,23 @@ fun SettingsScreen(
                                 value = keysDraft.anthropicApiKey,
                                 onValueChange = { keysDraft = keysDraft.copy(anthropicApiKey = it) },
                                 label = { Text("Anthropic API Key (Keystore Encrypted)") },
-                                visualTransformation = PasswordVisualTransformation(),
+                                visualTransformation = if (showAnthropicKey) VisualTransformation.None else PasswordVisualTransformation(),
+                                trailingIcon = {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (keysDraft.anthropicApiKey.isNotEmpty()) {
+                                            IconButton(onClick = { keysDraft = keysDraft.copy(anthropicApiKey = "") }) {
+                                                Icon(Icons.Outlined.Clear, contentDescription = "Clear key", modifier = Modifier.size(18.dp))
+                                            }
+                                        }
+                                        IconButton(onClick = { showAnthropicKey = !showAnthropicKey }) {
+                                            Icon(
+                                                if (showAnthropicKey) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                                contentDescription = if (showAnthropicKey) "Hide key" else "Show key",
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                },
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth()
                             )
@@ -436,7 +534,23 @@ fun SettingsScreen(
                                 value = keysDraft.openRouterApiKey,
                                 onValueChange = { keysDraft = keysDraft.copy(openRouterApiKey = it) },
                                 label = { Text("OpenRouter API Key (Keystore Encrypted)") },
-                                visualTransformation = PasswordVisualTransformation(),
+                                visualTransformation = if (showOpenRouterKey) VisualTransformation.None else PasswordVisualTransformation(),
+                                trailingIcon = {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (keysDraft.openRouterApiKey.isNotEmpty()) {
+                                            IconButton(onClick = { keysDraft = keysDraft.copy(openRouterApiKey = "") }) {
+                                                Icon(Icons.Outlined.Clear, contentDescription = "Clear key", modifier = Modifier.size(18.dp))
+                                            }
+                                        }
+                                        IconButton(onClick = { showOpenRouterKey = !showOpenRouterKey }) {
+                                            Icon(
+                                                if (showOpenRouterKey) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                                contentDescription = if (showOpenRouterKey) "Hide key" else "Show key",
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                },
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth()
                             )

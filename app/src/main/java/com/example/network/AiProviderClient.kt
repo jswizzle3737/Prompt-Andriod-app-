@@ -285,7 +285,7 @@ class AiProviderClient {
         }
     }
 
-    private fun resolveGatewayChatUrl(baseUrl: String): String {
+    internal fun resolveGatewayChatUrl(baseUrl: String): String {
         val cleaned = baseUrl.trim().trimEnd('/')
         val parsed = cleaned.toHttpUrlOrNull()
             ?: throw IllegalArgumentException("Gateway URL must be a valid http(s) URL.")
@@ -293,7 +293,11 @@ class AiProviderClient {
         if (parsed.scheme != "https" && parsed.host.lowercase() !in localHosts) {
             throw IllegalArgumentException("Remote gateways must use HTTPS (HTTP is only allowed for localhost).")
         }
-        return "$cleaned/v1/chat/completions"
+        return when {
+            cleaned.endsWith("/v1/chat/completions", ignoreCase = true) -> cleaned
+            cleaned.endsWith("/v1", ignoreCase = true) -> "$cleaned/chat/completions"
+            else -> "$cleaned/v1/chat/completions"
+        }
     }
 
     private fun buildStreamingRequest(
@@ -309,7 +313,8 @@ class AiProviderClient {
             model = settings.freeLlmApiModel.ifBlank { "auto" },
             systemPrompt = systemPrompt,
             userMessage = userMessage,
-            stream = true
+            stream = true,
+            isKeyRequired = false
         )
         EngineType.OPENAI -> openAiRequest(
             url = "https://api.openai.com/v1/chat/completions",
@@ -330,7 +335,7 @@ class AiProviderClient {
         )
         EngineType.ANTHROPIC -> anthropicRequest(
             apiKey = SecretsGuard.cleanGatewayKey(apiKeys.anthropicApiKey),
-            model = settings.anthropicModel.ifBlank { "claude-3-5-sonnet-latest" },
+            model = settings.anthropicModel.ifBlank { "claude-3-5-sonnet-20241022" },
             systemPrompt = systemPrompt,
             userMessage = userMessage,
             stream = true
@@ -358,7 +363,8 @@ class AiProviderClient {
             model = settings.freeLlmApiModel.ifBlank { "auto" },
             systemPrompt = systemPrompt,
             userMessage = userMessage,
-            stream = false
+            stream = false,
+            isKeyRequired = false
         )
         EngineType.OPENAI -> openAiRequest(
             url = "https://api.openai.com/v1/chat/completions",
@@ -379,7 +385,7 @@ class AiProviderClient {
         )
         EngineType.ANTHROPIC -> anthropicRequest(
             apiKey = SecretsGuard.cleanGatewayKey(apiKeys.anthropicApiKey),
-            model = settings.anthropicModel.ifBlank { "claude-3-5-sonnet-latest" },
+            model = settings.anthropicModel.ifBlank { "claude-3-5-sonnet-20241022" },
             systemPrompt = systemPrompt,
             userMessage = userMessage,
             stream = false
@@ -401,9 +407,10 @@ class AiProviderClient {
         systemPrompt: String,
         userMessage: String,
         stream: Boolean,
-        extraHeaders: Map<String, String> = emptyMap()
+        extraHeaders: Map<String, String> = emptyMap(),
+        isKeyRequired: Boolean = true
     ): Request {
-        if (apiKey.isBlank()) throw IllegalStateException("API key is empty. Configure it in Settings.")
+        if (isKeyRequired && apiKey.isBlank()) throw IllegalStateException("API key is empty. Configure it in Settings.")
         val bodyObj = buildJsonObject {
             put("model", JsonPrimitive(model))
             put("stream", JsonPrimitive(stream))
@@ -420,9 +427,11 @@ class AiProviderClient {
         }
         val builder = Request.Builder()
             .url(url)
-            .addHeader("Authorization", "Bearer $apiKey")
             .addHeader("Content-Type", "application/json")
             .post(bodyObj.toString().toRequestBody(mediaType))
+        if (apiKey.isNotBlank()) {
+            builder.addHeader("Authorization", "Bearer $apiKey")
+        }
         if (stream) builder.addHeader("Accept", "text/event-stream")
         extraHeaders.forEach { (k, v) -> builder.addHeader(k, v) }
         return builder.build()

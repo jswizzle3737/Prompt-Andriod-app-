@@ -170,4 +170,71 @@ class CoreDomainUnitTest {
         assertEquals("kotlin* room* fts4*", PromptDatabase.buildFtsQuery("kotlin \"room\" (fts4):*"))
         assertEquals("", PromptDatabase.buildFtsQuery("   ***   "))
     }
+
+    @Test
+    fun aiProviderClient_resolvesGatewayChatUrlsCorrectly() {
+        val client = com.example.network.AiProviderClient()
+        // Standard bare URL
+        assertEquals("http://127.0.0.1:11434/v1/chat/completions", client.resolveGatewayChatUrl("http://127.0.0.1:11434"))
+        // Trailing slash
+        assertEquals("http://127.0.0.1:11434/v1/chat/completions", client.resolveGatewayChatUrl("http://127.0.0.1:11434/"))
+        // Already ends with /v1
+        assertEquals("http://127.0.0.1:11434/v1/chat/completions", client.resolveGatewayChatUrl("http://127.0.0.1:11434/v1"))
+        assertEquals("http://127.0.0.1:11434/v1/chat/completions", client.resolveGatewayChatUrl("http://127.0.0.1:11434/v1/"))
+        // Full endpoint supplied
+        assertEquals("http://127.0.0.1:11434/v1/chat/completions", client.resolveGatewayChatUrl("http://127.0.0.1:11434/v1/chat/completions"))
+        // Remote HTTPS gateway
+        assertEquals("https://my-proxy.com/api/v1/chat/completions", client.resolveGatewayChatUrl("https://my-proxy.com/api/v1"))
+
+        // Remote cleartext HTTP must throw
+        var threw = false
+        try {
+            client.resolveGatewayChatUrl("http://insecure-remote.example.com:8080")
+        } catch (_: IllegalArgumentException) {
+            threw = true
+        }
+        assertTrue(threw)
+    }
+
+    @Test
+    fun providerSettings_defaultsToStableClaudeModel() {
+        val settings = com.example.model.ProviderSettings()
+        assertEquals("claude-3-5-sonnet-20241022", settings.anthropicModel)
+    }
+
+    @Test
+    fun emailEngine_generatesStructuredOfflineDraft() {
+        val style = com.example.domain.EmailEngine.DEFAULT_STYLE_PRESETS.first()
+        val reply = com.example.domain.EmailEngine.generateOfflineEmail(
+            task = com.example.domain.EmailTask.REPLY,
+            incomingEmail = "Can you send the Q3 report by Friday?",
+            notes = "Will send by Thursday 3pm",
+            currentDraft = "",
+            stylePreset = style
+        )
+        assertTrue(reply.isNotBlank())
+        assertTrue(reply.contains("Thursday 3pm") || reply.contains("Friday"))
+
+        val compose = com.example.domain.EmailEngine.generateOfflineEmail(
+            task = com.example.domain.EmailTask.COMPOSE,
+            incomingEmail = "",
+            notes = "Announce product launch date for next Tuesday",
+            currentDraft = "",
+            stylePreset = style
+        )
+        assertTrue(compose.isNotBlank())
+        assertTrue(compose.contains("next Tuesday") || compose.contains("Subject:"))
+    }
+
+    @Test
+    fun scorerAndDiff_computesSideBySideDiffAlignments() {
+        val rows = ScorerAndDiff.computeSideBySideDiff(
+            original = "Line 1\nLine 2\nLine 3",
+            revised = "Line 1\nLine 2 modified\nLine 3"
+        )
+        assertEquals(3, rows.size)
+        assertEquals(com.example.domain.LineDiffKind.UNCHANGED, rows[0].kind)
+        assertEquals(com.example.domain.LineDiffKind.MODIFIED, rows[1].kind)
+        assertEquals(com.example.domain.LineDiffKind.UNCHANGED, rows[2].kind)
+    }
 }

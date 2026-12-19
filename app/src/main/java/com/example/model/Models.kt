@@ -199,7 +199,7 @@ data class ProviderSettings(
     val freeLlmApiUrl: String = "http://127.0.0.1:31415",
     val freeLlmApiModel: String = "auto",
     val openAiModel: String = "gpt-4o-mini",
-    val anthropicModel: String = "claude-3-5-sonnet-latest",
+    val anthropicModel: String = "claude-3-5-sonnet-20241022",
     val geminiModel: String = "gemini-2.5-flash",
     val openRouterModel: String = "openrouter/auto",
     val timeoutSeconds: Int = 45

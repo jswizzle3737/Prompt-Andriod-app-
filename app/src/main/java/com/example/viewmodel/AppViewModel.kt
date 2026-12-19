@@ -1167,6 +1167,7 @@ class AppViewModel(
     }
 
     fun setEngine(engine: EngineType) {
+        _connectionTestStatus.value = null
         viewModelScope.launch { repository.updateSettings { it.copy(engineId = engine.id) } }
     }
 
@@ -1474,6 +1475,7 @@ class AppViewModel(
     }
 
     fun saveProviderAndKeys(provider: ProviderSettings, keys: ProviderApiKeys) {
+        _connectionTestStatus.value = null
         viewModelScope.launch {
             repository.updateSettings { it.copy(provider = provider) }
             repository.saveApiKeys(keys)
