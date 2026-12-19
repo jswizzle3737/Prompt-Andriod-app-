@@ -54,4 +54,13 @@
     <string name="action_starter_packs">Starter Packs</string>
     <string name="voice_prompt_hint">Speak your prompt or notes…</string>
     <string name="voice_unavailable">Voice dictation is not available on this device.</string>
+    <string name="widget_label">Pinned Prompts &amp; Optimize</string>
+    <string name="widget_description">Quick Optimize, Email Reply, and one-tap copy for your pinned prompts.</string>
+    <string name="widget_search_library">Search</string>
+    <string name="widget_quick_optimize">Quick Optimize</string>
+    <string name="widget_quick_email">Email Reply</string>
+    <string name="widget_pinned_heading">PINNED PROMPTS</string>
+    <string name="widget_recent_heading">RECENT PROMPTS</string>
+    <string name="widget_empty_pinned">Star prompts in Library to pin them here for 1-tap copy.</string>
+    <string name="widget_copied_toast">Copied \"%1$s\"</string>
 </resources>

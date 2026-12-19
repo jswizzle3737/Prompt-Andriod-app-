@@ -373,8 +373,8 @@ fun OnboardingGuideDialog(
                 )
                 GuideRow(
                     icon = Icons.Outlined.Share,
-                    title = "Quick Settings Tile & Smart Share",
-                    body = "Add the \"Prompt Library\" tile to your Quick Settings shade for instant copy, share emails directly to switch modes, or long-press the app icon for Studio and Email shortcuts."
+                    title = "Home Widget, Quick Tile & Smart Share",
+                    body = "Add the PromptOptimizer home screen widget for 1-tap pinned prompts and Quick Optimize, add the Quick Settings tile, or share emails directly to switch modes."
                 )
                 OutlinedButton(
                     onClick = {

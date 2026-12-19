@@ -28,6 +28,7 @@ import com.example.model.MemoryProject
 import com.example.model.PromptFramework
 import com.example.model.ProviderApiKeys
 import com.example.security.SecureKeyVault
+import com.example.widget.PromptHomeWidgetProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -274,6 +275,7 @@ class PromptRepository(private val context: Context) {
             updatedAt = now
         )
         db.libraryDao().insert(entry.toEntity())
+        PromptHomeWidgetProvider.requestUpdate(context)
         entry
     }
 
@@ -288,6 +290,7 @@ class PromptRepository(private val context: Context) {
                 updatedAt = System.currentTimeMillis()
             )
             db.libraryDao().insert(updated)
+            PromptHomeWidgetProvider.requestUpdate(context)
         }
 
     suspend fun toggleFavoriteLibraryEntry(id: String) = withContext(Dispatchers.IO) {
@@ -297,10 +300,12 @@ class PromptRepository(private val context: Context) {
         val nextLabels = if (hasFav) labels.filterNot { it.equals("Favorite", ignoreCase = true) }
         else listOf("Favorite") + labels
         db.libraryDao().insert(existing.copy(labelsText = nextLabels.take(10).joinToString(", "), updatedAt = System.currentTimeMillis()))
+        PromptHomeWidgetProvider.requestUpdate(context)
     }
 
     suspend fun deleteLibraryEntry(id: String) = withContext(Dispatchers.IO) {
         db.libraryDao().deleteById(id)
+        PromptHomeWidgetProvider.requestUpdate(context)
     }
 
     // --- Project Memory CRUD ---
@@ -508,6 +513,9 @@ class PromptRepository(private val context: Context) {
             }
         }
 
+        if (libCount > 0) {
+            PromptHomeWidgetProvider.requestUpdate(context)
+        }
         ImportSummary(libCount, projCount, memCount, fwCount, styleCount, histCount, skipped)
     }
 

@@ -163,8 +163,8 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
-        private const val ACTION_OPEN_STUDIO = "com.example.action.OPEN_STUDIO"
-        private const val ACTION_OPEN_EMAIL = "com.example.action.OPEN_EMAIL"
+        internal const val ACTION_OPEN_STUDIO = "com.example.action.OPEN_STUDIO"
+        internal const val ACTION_OPEN_EMAIL = "com.example.action.OPEN_EMAIL"
     }
 }
 
