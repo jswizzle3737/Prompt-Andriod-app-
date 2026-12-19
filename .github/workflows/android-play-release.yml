@@ -1,0 +1,108 @@
+name: Android verification and signed Play bundle
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Prepare Android SDK and build files
+        run: |
+          sdkmanager "platforms;android-36"
+          chmod +x gradlew
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair -keystore debug.keystore -storepass android -keypass android \
+              -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+      - name: Verify registered application identity
+        run: |
+          grep -Eq '^[[:space:]]*applicationId = "com\.aistudio\.promptoptimizer\.qxvmkp"[[:space:]]*$' app/build.gradle.kts
+          grep -Eq '^[[:space:]]*namespace = "com\.example"[[:space:]]*$' app/build.gradle.kts
+      - name: Compile, lint, and test
+        run: ./gradlew --no-daemon :app:assembleDebug :app:lintDebug :app:testDebugUnitTest
+      - name: Keep verified debug APK for installation testing
+        uses: actions/upload-artifact@v4
+        with:
+          name: promptoptimizer-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
+
+  signed-release:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Prepare Android SDK
+        run: |
+          sdkmanager "platforms;android-36"
+          chmod +x gradlew
+      - name: Build and verify signed release
+        shell: bash
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          export LC_ALL=C.UTF-8
+          for name in RELEASE_KEYSTORE_BASE64 RELEASE_KEYSTORE_PASSWORD RELEASE_KEY_ALIAS RELEASE_KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Missing signing secret: $name"
+              exit 1
+            fi
+          done
+          umask 077
+          export RELEASE_KEYSTORE_PATH="$RUNNER_TEMP/promptoptimizer-upload.keystore"
+          trap 'rm -f "$RELEASE_KEYSTORE_PATH"' EXIT
+          printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 --decode > "$RELEASE_KEYSTORE_PATH"
+          unset RELEASE_KEYSTORE_BASE64
+          expected="$(keytool -list -v -keystore "$RELEASE_KEYSTORE_PATH" -storepass:env RELEASE_KEYSTORE_PASSWORD -alias "$RELEASE_KEY_ALIAS" | awk '/SHA256:/{print $2; exit}')"
+          test -n "$expected"
+          ./gradlew --no-daemon :app:bundleRelease :app:lintRelease
+          bundle=app/build/outputs/bundle/release/app-release.aab
+          test -s "$bundle"
+          jarsigner -verify "$bundle" > "$RUNNER_TEMP/aab-signature-verification.txt"
+          grep -Fq 'jar verified.' "$RUNNER_TEMP/aab-signature-verification.txt"
+          actual="$(keytool -printcert -jarfile "$bundle" | awk '/SHA256:/{print $2; exit}')"
+          test "$expected" = "$actual"
+          printf '%s\n' "Upload certificate SHA-256: $actual" >> "$RUNNER_TEMP/aab-signature-verification.txt"
+          sha256sum "$bundle" > "$RUNNER_TEMP/aab-sha256.txt"
+      - name: Keep signed Play upload artifact and verification
+        uses: actions/upload-artifact@v4
+        with:
+          name: promptoptimizer-signed-play-bundle
+          path: |
+            app/build/outputs/bundle/release/app-release.aab
+            ${{ runner.temp }}/aab-signature-verification.txt
+            ${{ runner.temp }}/aab-sha256.txt
+          if-no-files-found: error
+          retention-days: 14
