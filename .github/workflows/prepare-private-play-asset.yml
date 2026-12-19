@@ -1,0 +1,73 @@
+name: Prepare private Play upload asset
+
+on:
+  workflow_dispatch:
+    inputs:
+      signed_run_id:
+        description: Successful signed Android workflow run ID
+        required: true
+        type: string
+      expected_commit:
+        description: Full commit SHA verified and signed by that run
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  prepare-private-draft:
+    if: github.ref == 'refs/heads/main' && github.actor == github.repository_owner
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN_ID: ${{ inputs.signed_run_id }}
+      COMMIT_SHA: ${{ inputs.expected_commit }}
+    steps:
+      - name: Validate provenance and private destination
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]]
+          [[ "$COMMIT_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$(gh repo view "$GITHUB_REPOSITORY" --json isPrivate --jq .isPrivate)" = true
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" > "$RUNNER_TEMP/signed-run.json"
+          jq -e --arg commit "$COMMIT_SHA" --arg repo "$GITHUB_REPOSITORY" '
+            .head_sha == $commit and
+            .head_branch == "main" and
+            .head_repository.full_name == $repo and
+            .event == "workflow_dispatch" and
+            .status == "completed" and
+            .conclusion == "success" and
+            (.path == ".github/workflows/android-play-release.yml" or
+             .path == ".github/workflows/android-play-release.yml@refs/heads/main")
+          ' "$RUNNER_TEMP/signed-run.json" >/dev/null
+      - name: Download and verify signed app bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/signed-play"
+          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --name promptoptimizer-signed-play-bundle --dir "$RUNNER_TEMP/signed-play"
+          mapfile -d '' -t bundles < <(find "$RUNNER_TEMP/signed-play" -type f -name '*.aab' -print0)
+          mapfile -d '' -t manifests < <(find "$RUNNER_TEMP/signed-play" -type f -name 'aab-sha256.txt' -print0)
+          test "${#bundles[@]}" -eq 1
+          test "${#manifests[@]}" -eq 1
+          bundle="${bundles[0]}"
+          expected_hash="$(awk 'NR==1 {print $1}' "${manifests[0]}")"
+          actual_hash="$(sha256sum "$bundle" | awk '{print $1}')"
+          test "$expected_hash" = "$actual_hash"
+          jarsigner -verify "$bundle" > "$RUNNER_TEMP/verified-aab.txt"
+          grep -Fq 'jar verified.' "$RUNNER_TEMP/verified-aab.txt"
+          fingerprint="$(keytool -printcert -jarfile "$bundle" | awk '/SHA256:/{print $2; exit}' | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+          test "$fingerprint" = "5681fd2183f7af6f5a841f13dff28f79e9a101e795e9037e8162a94196584fa2"
+          cp "$bundle" "$RUNNER_TEMP/PromptOptimizer-3.1.0-build2.aab"
+          printf '%s  %s\n' "$actual_hash" "PromptOptimizer-3.1.0-build2.aab" > "$RUNNER_TEMP/PromptOptimizer-3.1.0-build2.aab.sha256"
+      - name: Retain app bundle in unpublished private GitHub draft
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="play-internal-3.1.0-build2-${COMMIT_SHA:0:12}"
+          gh release create "$tag"             "$RUNNER_TEMP/PromptOptimizer-3.1.0-build2.aab"             "$RUNNER_TEMP/PromptOptimizer-3.1.0-build2.aab.sha256"             --repo "$GITHUB_REPOSITORY" --draft --target "$COMMIT_SHA"             --title "PromptOptimizer 3.1.0 — internal Play upload"             --notes "Verified signed Android App Bundle for internal testing only. Source commit: $COMMIT_SHA; successful workflow run: $RUN_ID. This GitHub draft does not publish the app to Google Play."
