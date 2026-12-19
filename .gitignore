@@ -17,11 +17,20 @@ firebase-debug.log
 .DS_Store
 Thumbs.db
 
-# Release signing credentials — never commit these.
+# Release signing & Play Console credentials — never commit these.
 *.keystore
 *.jks
 *.p12
+*.pk8
 *.keystore.base64
 *.jks.base64
 keystore.properties
 signing.properties
+google-play*.json
+service-account*.json
+play-store*.json
+
+# Fastlane generated outputs
+fastlane/report.xml
+fastlane/Preview.html
+fastlane/screenshots/

@@ -1,0 +1,1 @@
+Transform rough drafts into structured AI prompts—offline or with your API key.
