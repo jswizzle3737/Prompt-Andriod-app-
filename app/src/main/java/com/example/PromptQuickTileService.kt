@@ -1,5 +1,6 @@
 package com.example
 
+import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.content.Intent
 import android.os.Build
@@ -55,8 +56,16 @@ class PromptQuickTileService : TileService() {
             )
             startActivityAndCollapse(pendingIntent)
         } else {
-            @Suppress("DEPRECATION")
-            startActivityAndCollapse(intent)
+            launchLegacyQuickLibrarySheet(intent)
         }
+    }
+
+    // Android 13 and older cannot use the PendingIntent overload (added in API 34).
+    // Keep the lint waiver isolated to this explicitly guarded compatibility path.
+    @SuppressLint("StartActivityAndCollapseDeprecated")
+    @Suppress("DEPRECATION")
+    private fun launchLegacyQuickLibrarySheet(intent: Intent) {
+        check(Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+        startActivityAndCollapse(intent)
     }
 }
