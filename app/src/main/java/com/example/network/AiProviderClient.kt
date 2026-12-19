@@ -23,6 +23,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -94,10 +95,11 @@ class AiProviderClient {
 
     private val json = Json { ignoreUnknownKeys = true }
     private val mediaType = "application/json; charset=utf-8".toMediaType()
+    private val baseClient = OkHttpClient.Builder().build()
 
     private fun buildClient(timeoutSec: Int, enforcePiiRedaction: Boolean): OkHttpClient {
         val clamped = timeoutSec.coerceIn(10, 120).toLong()
-        return OkHttpClient.Builder()
+        return baseClient.newBuilder()
             .addInterceptor(PiiRedactionInterceptor(enforcePiiRedaction, json))
             .connectTimeout(clamped, TimeUnit.SECONDS)
             .readTimeout(clamped, TimeUnit.SECONDS)
@@ -213,6 +215,44 @@ class AiProviderClient {
         }
     }.flowOn(Dispatchers.IO)
 
+    suspend fun generateOnce(
+        engine: EngineType,
+        settings: ProviderSettings,
+        apiKeys: ProviderApiKeys,
+        systemPrompt: String,
+        userMessage: String,
+        maskPii: Boolean
+    ): ProviderResult = withContext(Dispatchers.IO) {
+        if (engine == EngineType.OFFLINE) {
+            return@withContext ProviderResult.Error("Offline engine does not call network.")
+        }
+        val payload = if (maskPii) SecretsGuard.maskSensitive(userMessage) else null
+        val safeUserMessage = payload?.text ?: userMessage
+        val safeSystemPrompt = if (maskPii) SecretsGuard.redactCredentials(systemPrompt) else systemPrompt
+        val maskedChanged = payload?.changed == true
+        try {
+            val req = buildNonStreamingRequest(
+                engine = engine,
+                settings = settings,
+                apiKeys = apiKeys,
+                systemPrompt = safeSystemPrompt,
+                userMessage = safeUserMessage
+            )
+            buildClient(settings.timeoutSeconds, maskPii).newCall(req).execute().use { res ->
+                val raw = res.body?.string().orEmpty()
+                if (!res.isSuccessful) {
+                    return@withContext ProviderResult.Error("HTTP ${res.code}: ${extractErrorMessage(raw)}")
+                }
+                val text = (payload?.restore?.invoke(extractFullJsonText(engine, raw))
+                    ?: extractFullJsonText(engine, raw)).trim()
+                if (text.isEmpty()) ProviderResult.Error("Provider returned empty text.")
+                else ProviderResult.Success(text, maskedChanged)
+            }
+        } catch (e: Exception) {
+            ProviderResult.Error(e.message ?: "Request failed.")
+        }
+    }
+
     suspend fun testConnection(
         engine: EngineType,
         settings: ProviderSettings,
@@ -242,6 +282,17 @@ class AiProviderClient {
         }
     }
 
+    private fun resolveGatewayChatUrl(baseUrl: String): String {
+        val cleaned = baseUrl.trim().trimEnd('/')
+        val parsed = cleaned.toHttpUrlOrNull()
+            ?: throw IllegalArgumentException("Gateway URL must be a valid http(s) URL.")
+        val localHosts = setOf("localhost", "127.0.0.1", "10.0.2.2")
+        if (parsed.scheme != "https" && parsed.host.lowercase() !in localHosts) {
+            throw IllegalArgumentException("Remote gateways must use HTTPS (HTTP is only allowed for localhost).")
+        }
+        return "$cleaned/v1/chat/completions"
+    }
+
     private fun buildStreamingRequest(
         engine: EngineType,
         settings: ProviderSettings,
@@ -250,7 +301,7 @@ class AiProviderClient {
         userMessage: String
     ): Request = when (engine) {
         EngineType.FREELMAPI -> openAiRequest(
-            url = settings.freeLlmApiUrl.trimEnd('/') + "/v1/chat/completions",
+            url = resolveGatewayChatUrl(settings.freeLlmApiUrl),
             apiKey = SecretsGuard.cleanGatewayKey(apiKeys.freeLlmApiKey),
             model = settings.freeLlmApiModel.ifBlank { "auto" },
             systemPrompt = systemPrompt,
@@ -299,7 +350,7 @@ class AiProviderClient {
         userMessage: String
     ): Request = when (engine) {
         EngineType.FREELMAPI -> openAiRequest(
-            url = settings.freeLlmApiUrl.trimEnd('/') + "/v1/chat/completions",
+            url = resolveGatewayChatUrl(settings.freeLlmApiUrl),
             apiKey = SecretsGuard.cleanGatewayKey(apiKeys.freeLlmApiKey),
             model = settings.freeLlmApiModel.ifBlank { "auto" },
             systemPrompt = systemPrompt,
@@ -412,8 +463,12 @@ class AiProviderClient {
         stream: Boolean
     ): Request {
         if (apiKey.isBlank()) throw IllegalStateException("Gemini API key is empty. Configure it in Settings.")
+        val cleanModel = model.trim()
+        if (!Regex("^[A-Za-z0-9._-]{1,100}$").matches(cleanModel)) {
+            throw IllegalArgumentException("Invalid Gemini model ID.")
+        }
         val endpoint = if (stream) "streamGenerateContent?alt=sse" else "generateContent"
-        val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:$endpoint"
+        val url = "https://generativelanguage.googleapis.com/v1beta/models/$cleanModel:$endpoint"
         val bodyObj = buildJsonObject {
             put("systemInstruction", buildJsonObject {
                 put("parts", buildJsonArray {

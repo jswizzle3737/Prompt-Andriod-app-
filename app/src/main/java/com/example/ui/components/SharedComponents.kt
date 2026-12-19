@@ -347,6 +347,7 @@ fun HistoryDialog(
 ) {
     val formatter = remember { SimpleDateFormat("MMM d, HH:mm", Locale.getDefault()) }
     var comparingEntry by remember { mutableStateOf<HistoryEntry?>(null) }
+    var confirmClear by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -362,7 +363,7 @@ fun HistoryDialog(
                     Text("Prompt History", style = MaterialTheme.typography.titleLarge)
                 }
                 if (history.isNotEmpty()) {
-                    IconButton(onClick = onClear) {
+                    IconButton(onClick = { confirmClear = true }) {
                         Icon(
                             imageVector = Icons.Outlined.DeleteOutline,
                             contentDescription = "Clear history",
@@ -482,6 +483,25 @@ fun HistoryDialog(
             onCopyOriginal = { onCopy(entry.original) },
             onCopyOptimized = { onCopy(entry.optimized) },
             onDismiss = { comparingEntry = null }
+        )
+    }
+
+    if (confirmClear) {
+        AlertDialog(
+            onDismissRequest = { confirmClear = false },
+            title = { Text("Clear all prompt history?") },
+            text = { Text("This permanently deletes all ${history.size} recorded history items.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        confirmClear = false
+                        onClear()
+                    }
+                ) { Text("Clear") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClear = false }) { Text("Cancel") }
+            }
         )
     }
 }

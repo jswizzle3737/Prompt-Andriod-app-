@@ -4,6 +4,11 @@ import com.example.model.HistoryEntry
 import com.example.model.LibraryEntry
 import com.example.model.OptimizationIntensity
 import com.example.model.PromptFramework
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlin.math.roundToInt
 
 data class ClarifyingQuestion(
@@ -149,7 +154,7 @@ object PromptCoachingEngine {
     }
 
     /**
-     * Local offline 3-variant generation used only when Offline mode is selected.
+     * Local offline 3-variant generation used in Offline mode or as fallback.
      */
     fun generateOfflineVariants(
         request: OptimizationRequest,
@@ -157,8 +162,8 @@ object PromptCoachingEngine {
     ): List<PromptVariantDraft> {
         val specs = listOf(
             Triple("concise", "Concise", "Tight, direct rewrite with minimal overhead.") to "concise",
-            Triple("structured", "Structured", "Role, context, deliverable format, and quality bar.") to "costar",
-            Triple("reasoning", "Deep Reasoning", "Step-by-step decomposition with edge-case verification.") to "cot"
+            Triple("structured", "Structured", "Role, context, deliverable format, and quality bar.") to "create",
+            Triple("reasoning", "Deep Reasoning", "Step-by-step decomposition with edge-case verification.") to "chain-of-thought"
         )
         return specs.map { (meta, fwId) ->
             val (id, label, summary) = meta
@@ -169,6 +174,81 @@ object PromptCoachingEngine {
             val (text, _) = PromptEngine.generateOfflineOptimization(variantReq, frameworks)
             PromptVariantDraft(id = id, styleLabel = label, summary = summary, text = text)
         }
+    }
+
+    private val coachingJson = Json { ignoreUnknownKeys = true }
+
+    fun buildLiveClarifyPrompts(draft: String): Pair<String, String> {
+        val sys = """You are a prompt clarity coach. Return ONLY a raw JSON array (no markdown fences, no commentary) of 2 to 3 short clarifying questions that would make the user's draft prompt significantly stronger.
+Each element must be an object: {"id":"short_slug","question":"Short question under 90 chars","options":["Option 1","Option 2","Option 3","Option 4"]}."""
+        val user = "Draft prompt:\n$draft"
+        return sys to user
+    }
+
+    fun parseClarifyingQuestionsJson(raw: String): List<ClarifyingQuestion> {
+        val cleaned = extractJsonArraySlice(raw) ?: return emptyList()
+        return runCatching {
+            coachingJson.parseToJsonElement(cleaned).jsonArray.mapIndexedNotNull { idx, elem ->
+                val obj = elem.jsonObject
+                val question = obj["question"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                if (question.isEmpty()) return@mapIndexedNotNull null
+                val options = obj["options"]?.jsonArray
+                    ?.mapNotNull { it.jsonPrimitive.contentOrNull?.trim()?.takeIf { s -> s.isNotEmpty() } }
+                    ?.take(4)
+                    .orEmpty()
+                if (options.size < 2) return@mapIndexedNotNull null
+                ClarifyingQuestion(
+                    id = obj["id"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty().ifBlank { "q_$idx" },
+                    question = question,
+                    options = options
+                )
+            }.take(3)
+        }.getOrDefault(emptyList())
+    }
+
+    fun buildLiveVariantsPrompts(request: OptimizationRequest): Pair<String, String> {
+        val sys = """You are an expert prompt engineer. Return ONLY a raw JSON array (no markdown fences, no prose) of exactly 3 distinct, ready-to-use prompt rewrites of the user's draft:
+1. id="concise", styleLabel="Concise" (shortest high-clarity rewrite)
+2. id="structured", styleLabel="Structured" (clear role, context, constraints, and output format)
+3. id="reasoning", styleLabel="Deep Reasoning" (step-by-step analysis, trade-offs, and verification)
+Each item must be: {"id":"...","styleLabel":"...","summary":"One-sentence difference","text":"Full rewritten prompt"}."""
+        val user = buildString {
+            appendLine("Draft prompt:")
+            appendLine(request.draft)
+            if (request.attachedMemories.isNotEmpty()) {
+                appendLine()
+                appendLine("Attached context:")
+                request.attachedMemories.forEach { m -> appendLine("- ${m.title}: ${m.text.take(600)}") }
+            }
+        }.trim()
+        return sys to user
+    }
+
+    fun parseVariantsJson(raw: String): List<PromptVariantDraft> {
+        val cleaned = extractJsonArraySlice(raw) ?: return emptyList()
+        return runCatching {
+            coachingJson.parseToJsonElement(cleaned).jsonArray.mapIndexedNotNull { idx, elem ->
+                val obj = elem.jsonObject
+                val text = obj["text"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                if (text.isEmpty()) return@mapIndexedNotNull null
+                val label = obj["styleLabel"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                    .ifBlank { "Variant ${idx + 1}" }
+                PromptVariantDraft(
+                    id = obj["id"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty().ifBlank { "var_$idx" },
+                    styleLabel = label,
+                    summary = obj["summary"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                        .ifBlank { "Alternative rewrite style." },
+                    text = text
+                )
+            }.take(3)
+        }.getOrDefault(emptyList())
+    }
+
+    private fun extractJsonArraySlice(raw: String): String? {
+        val start = raw.indexOf('[')
+        val end = raw.lastIndexOf(']')
+        if (start < 0 || end <= start) return null
+        return raw.substring(start, end + 1)
     }
 
     /**

@@ -47,6 +47,8 @@ class SecureKeyVault(private val context: Context) {
         private const val AES_GCM_MODE = "AES/GCM/NoPadding"
         private const val GCM_TAG_BITS = 128
         private const val IV_LEN = 12
+        private const val MIN_KDF_ITERATIONS = 10_000
+        private const val MAX_KDF_ITERATIONS = 600_000
     }
 
     private fun getOrCreateKeyStoreKey(): SecretKey {
@@ -83,7 +85,10 @@ class SecureKeyVault(private val context: Context) {
 
         val tmp = File(context.filesDir, "keystore_api_vault.bin.tmp")
         tmp.writeBytes(payload)
-        tmp.renameTo(vaultFile)
+        if (!tmp.renameTo(vaultFile)) {
+            vaultFile.writeBytes(payload)
+            tmp.delete()
+        }
     }
 
     suspend fun loadKeys(): ProviderApiKeys = withContext(Dispatchers.IO) {
@@ -123,6 +128,9 @@ class SecureKeyVault(private val context: Context) {
 
     fun decryptWithPassphrase(envelopeJson: String, passphrase: String): String {
         val env = json.decodeFromString<EncryptedEnvelope>(envelopeJson)
+        if (env.iterations !in MIN_KDF_ITERATIONS..MAX_KDF_ITERATIONS) {
+            throw IllegalArgumentException("Unsupported encryption iteration count.")
+        }
         val salt = Base64.decode(env.salt, Base64.NO_WRAP)
         val iv = Base64.decode(env.iv, Base64.NO_WRAP)
         val cipherBytes = Base64.decode(env.ciphertext, Base64.NO_WRAP)

@@ -67,6 +67,7 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -933,8 +934,10 @@ fun StudioScreen(
                             state.score?.score?.let { sc ->
                                 Box(
                                     modifier = Modifier
+                                        .minimumInteractiveComponentSize()
                                         .clip(RoundedCornerShape(999.dp))
-                                        .clickable { showResultDetails = !showResultDetails }
+                                        .clickable { showResultDetails = !showResultDetails },
+                                    contentAlignment = Alignment.Center
                                 ) {
                                     ScoreBadge(sc, modifier = Modifier.testTag("result_score_badge"))
                                 }
@@ -1083,6 +1086,7 @@ fun StudioScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .minimumInteractiveComponentSize()
                                         .clip(MaterialTheme.shapes.small)
                                         .clickable {
                                             if (detailsExpanded) {
@@ -1094,7 +1098,7 @@ fun StudioScreen(
                                                 showResultDetails = true
                                             }
                                         }
-                                        .padding(vertical = 6.dp)
+                                        .padding(vertical = 8.dp)
                                         .testTag("studio_result_details_toggle"),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically

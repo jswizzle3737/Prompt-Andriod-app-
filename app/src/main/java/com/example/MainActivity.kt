@@ -280,9 +280,9 @@ private fun PromptOptimizerShell(
     val currentDestination = navBackStackEntry?.destination
     val activeThemeSpec = findPromptTheme(settings.themeId)
     val activeEngine = EngineType.fromId(settings.engineId)
-    val ext = LocalExtendedColors.current
 
     PromptOptimizerTheme(themeId = settings.themeId) {
+        val ext = LocalExtendedColors.current
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useNavRail = maxWidth >= 600.dp
 

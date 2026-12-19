@@ -11,21 +11,21 @@ const BUILTIN_FRAMEWORKS = [
     name: "RTCF",
     emoji: "🎯",
     tagline: "Role · Task · Context · Format",
-    template: "Role: Act as a senior domain specialist.\n\nTask:\n{{draft}}\n\nContext & Constraints:\n- Preserve all concrete requirements and edge cases.\n- State assumptions clearly instead of guessing.\n\nOutput Format:\nProvide a concise, well-structured response with actionable steps."
+    template: "Role: Act as a senior domain specialist.\n\nTask:\n{{prompt}}\n\nContext & Constraints:\n- Preserve all concrete requirements and edge cases.\n- State assumptions clearly instead of guessing.\n\nOutput Format:\nProvide a concise, well-structured response with actionable steps."
   },
   {
     id: "care",
     name: "CARE",
     emoji: "🧭",
     tagline: "Context · Action · Result · Example",
-    template: "Context:\nYou are assisting on a high-precision workflow.\n\nAction:\n{{draft}}\n\nExpected Result:\nDeliver an accurate, directly usable answer with clear rationale.\n\nExample / Verification:\nInclude a brief example or verification checklist."
+    template: "Context:\nYou are assisting on a high-precision workflow.\n\nAction:\n{{prompt}}\n\nExpected Result:\nDeliver an accurate, directly usable answer with clear rationale.\n\nExample / Verification:\nInclude a brief example or verification checklist."
   },
   {
     id: "spec",
     name: "Tech Spec",
     emoji: "🛠️",
     tagline: "Goal · Architecture · Edge Cases · Tests",
-    template: "Goal:\n{{draft}}\n\nRequirements:\n1. Outline the architecture and trade-offs.\n2. Handle failure modes and boundary conditions.\n3. Include concrete verification steps or tests."
+    template: "Goal:\n{{prompt}}\n\nRequirements:\n1. Outline the architecture and trade-offs.\n2. Handle failure modes and boundary conditions.\n3. Include concrete verification steps or tests."
   }
 ];
 
@@ -465,7 +465,7 @@ function openEditor(type, item = null) {
     templateInput.rows = 5;
     templateInput.required = true;
     templateInput.maxLength = 10000;
-    templateInput.placeholder = "Framework template. Use {{draft}} where the user's input goes.";
+    templateInput.placeholder = "Framework template. Use {{prompt}} where the user's input goes.";
     templateInput.value = asString(item?.template || item?.systemPrompt);
 
     const actions = createEl("div", "form-actions");
@@ -679,6 +679,7 @@ function renderLibrary() {
     const delBtn = createEl("button", "btn btn-danger btn-sm", "Delete");
     delBtn.type = "button";
     delBtn.addEventListener("click", () => {
+      if (!window.confirm(`Delete "${asString(entry?.title, "this prompt")}" from Library?`)) return;
       state.bundle.promptcraft_library = state.bundle.promptcraft_library.filter((x) => x !== entry);
       persistBundle();
       setStatus(`Removed "${entry.title}".`);
@@ -734,6 +735,7 @@ function renderMemories() {
     const delBtn = createEl("button", "btn btn-danger btn-sm", "Delete");
     delBtn.type = "button";
     delBtn.addEventListener("click", () => {
+      if (!window.confirm(`Delete memory note "${asString(entry?.title, "this note")}"?`)) return;
       state.bundle.memoryEntries = state.bundle.memoryEntries.filter((x) => x !== entry);
       persistBundle();
       render();
@@ -769,6 +771,7 @@ function renderFrameworks() {
     const delBtn = createEl("button", "btn btn-danger btn-sm", "Delete");
     delBtn.type = "button";
     delBtn.addEventListener("click", () => {
+      if (!window.confirm(`Delete custom framework "${asString(fw?.name, "this framework")}"?`)) return;
       state.bundle.promptcraft_frameworks = state.bundle.promptcraft_frameworks.filter((x) => x !== fw);
       persistBundle();
       render();
@@ -802,6 +805,7 @@ function renderStyles() {
     const delBtn = createEl("button", "btn btn-danger btn-sm", "Delete");
     delBtn.type = "button";
     delBtn.addEventListener("click", () => {
+      if (!window.confirm(`Delete email style "${asString(style?.name, "this preset")}"?`)) return;
       state.bundle.emailStyles = state.bundle.emailStyles.filter((x) => x !== style);
       persistBundle();
       render();
@@ -989,6 +993,9 @@ els.newItemBtn.addEventListener("click", () => {
 });
 
 els.resetDraftBtn.addEventListener("click", () => {
+  if (hasAnyItems() && !window.confirm("Clear all items in your local browser workspace? Export a backup first if you want to keep changes.")) {
+    return;
+  }
   state.bundle = emptyBundle();
   persistBundle();
   closeEditor();
@@ -1007,7 +1014,10 @@ els.sandboxRunBtn.addEventListener("click", () => {
   const allFrameworks = [...BUILTIN_FRAMEWORKS, ...state.bundle.promptcraft_frameworks];
   const fw = allFrameworks.find((f) => f.id === els.sandboxFramework.value) || BUILTIN_FRAMEWORKS[0];
   const tpl = asString(fw.template || fw.systemPrompt);
-  const output = tpl.includes("{{draft}}") ? tpl.replace(/\{\{draft\}\}/g, draft) : `${tpl}\n\nTask:\n${draft}`;
+  const placeholderRe = /\{\{\s*(?:prompt|draft)\s*\}\}/gi;
+  const output = placeholderRe.test(tpl)
+    ? tpl.replace(placeholderRe, () => draft)
+    : `${tpl}\n\nTask:\n${draft}`;
   els.sandboxOutput.value = output;
   const outScore = scorePrompt(output).score;
   setStatus(`Optimized offline with ${fw.name} (Quality score: ${outScore}/100).`);

@@ -120,6 +120,7 @@ fun SettingsScreen(
     var providerDraft by remember { mutableStateOf(settings.provider) }
     var keysDraft by remember { mutableStateOf(apiKeys) }
     var showAddFrameworkDialog by remember { mutableStateOf(false) }
+    var showClearHistoryConfirm by remember { mutableStateOf(false) }
 
     // SAF Backup Export/Import Dialog States
     var showExportDialog by remember { mutableStateOf(false) }
@@ -134,18 +135,19 @@ fun SettingsScreen(
     val createBackupLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
+        val passphraseToUse = pendingExportPassphrase
+        pendingExportPassphrase = ""
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
             runCatching {
-                val payload = onExportBackupJson(pendingExportPassphrase.ifBlank { null })
+                val payload = onExportBackupJson(passphraseToUse.ifBlank { null })
                 withContext(Dispatchers.IO) {
                     context.contentResolver.openOutputStream(uri)?.use { out ->
                         out.write(payload.toByteArray(Charsets.UTF_8))
                     } ?: error("Unable to open destination file.")
                 }
             }.onSuccess {
-                val encNote = if (pendingExportPassphrase.isNotBlank()) " (passphrase-encrypted)" else ""
-                pendingExportPassphrase = ""
+                val encNote = if (passphraseToUse.isNotBlank()) " (passphrase-encrypted)" else ""
                 onToast("Exported backup bundle$encNote")
             }.onFailure { err ->
                 onToast("Export failed: ${err.message ?: "Unknown error"}")
@@ -153,7 +155,7 @@ fun SettingsScreen(
         }
     }
 
-    // Zero-Permission SAF OpenDocument Launcher
+    // Zero-Permission SAF OpenDocument Launcher (bounded to 10 MB to prevent OOM)
     val openBackupLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -161,8 +163,22 @@ fun SettingsScreen(
         scope.launch {
             runCatching {
                 withContext(Dispatchers.IO) {
-                    context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-                        ?: error("Unable to read selected file.")
+                    val maxBytes = 10 * 1024 * 1024
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        val out = java.io.ByteArrayOutputStream()
+                        val buf = ByteArray(8192)
+                        var total = 0
+                        while (true) {
+                            val read = input.read(buf)
+                            if (read <= 0) break
+                            total += read
+                            if (total > maxBytes) {
+                                error("Backup file exceeds the 10 MB safety limit.")
+                            }
+                            out.write(buf, 0, read)
+                        }
+                        out.toString(Charsets.UTF_8.name())
+                    } ?: error("Unable to read selected file.")
                 }
             }.onSuccess { raw ->
                 pendingImportEncrypted = onIsEncryptedBackup(raw)
@@ -605,8 +621,9 @@ fun SettingsScreen(
                     }
 
                     OutlinedButton(
-                        onClick = onClearHistory,
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                        onClick = { showClearHistoryConfirm = true },
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                        modifier = Modifier.testTag("settings_clear_history_button")
                     ) {
                         Icon(Icons.Outlined.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
@@ -684,7 +701,10 @@ fun SettingsScreen(
     // Export Backup Dialog (Optional Passphrase Encryption)
     if (showExportDialog) {
         AlertDialog(
-            onDismissRequest = { showExportDialog = false },
+            onDismissRequest = {
+                pendingExportPassphrase = ""
+                showExportDialog = false
+            },
             title = { Text("Export Backup Bundle") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -714,7 +734,36 @@ fun SettingsScreen(
                 ) { Text("Choose File Location") }
             },
             dismissButton = {
-                TextButton(onClick = { showExportDialog = false }) { Text("Cancel") }
+                TextButton(
+                    onClick = {
+                        pendingExportPassphrase = ""
+                        showExportDialog = false
+                    }
+                ) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showClearHistoryConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearHistoryConfirm = false },
+            title = { Text("Clear all prompt history?") },
+            text = {
+                Text(
+                    text = "This permanently removes all recorded optimization history from this device. Your Prompt Library and Project Memory will not be affected.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showClearHistoryConfirm = false
+                        onClearHistory()
+                    }
+                ) { Text("Clear History") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearHistoryConfirm = false }) { Text("Cancel") }
             }
         )
     }

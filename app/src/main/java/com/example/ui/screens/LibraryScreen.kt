@@ -98,6 +98,7 @@ fun LibraryScreen(
     var editingEntry by remember { mutableStateOf<LibraryEntry?>(null) }
     var showCreateDialog by remember { mutableStateOf(false) }
     var fillingTemplateEntry by remember { mutableStateOf<LibraryEntry?>(null) }
+    var deletingEntry by remember { mutableStateOf<LibraryEntry?>(null) }
 
     val allLabels = remember(allEntries) {
         allEntries.flatMap { it.labels }
@@ -343,7 +344,7 @@ fun LibraryScreen(
                                                 modifier = Modifier.size(19.dp)
                                             )
                                         }
-                                        IconButton(onClick = { onDeletePrompt(entry.id) }) {
+                                        IconButton(onClick = { deletingEntry = entry }) {
                                             Icon(
                                                 Icons.Outlined.DeleteOutline,
                                                 contentDescription = "Delete prompt",
@@ -409,6 +410,30 @@ fun LibraryScreen(
                 fillingTemplateEntry = null
             },
             onDismiss = { fillingTemplateEntry = null }
+        )
+    }
+
+    deletingEntry?.let { entry ->
+        AlertDialog(
+            onDismissRequest = { deletingEntry = null },
+            title = { Text("Delete saved prompt?") },
+            text = {
+                Text(
+                    text = "Permanently remove \"${entry.title}\" from your Prompt Library?",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeletePrompt(entry.id)
+                        deletingEntry = null
+                    }
+                ) { Text("Delete") }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingEntry = null }) { Text("Cancel") }
+            }
         )
     }
 }

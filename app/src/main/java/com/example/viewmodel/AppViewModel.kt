@@ -864,12 +864,13 @@ class AppViewModel(
     }
 
     // --- Project Memory (Local Room FTS4) ---
-    fun createProject(name: String, onError: (String) -> Unit) {
+    fun createProject(name: String, onSuccess: () -> Unit, onError: (String) -> Unit) {
         viewModelScope.launch {
             repository.createMemoryProject(name)
                 .onSuccess { proj ->
                     _memoryProjectFilter.value = proj.id
                     showToast("Project \"${proj.name}\" created")
+                    onSuccess()
                 }
                 .onFailure { onError(it.message ?: "Could not create project") }
         }
@@ -886,11 +887,20 @@ class AppViewModel(
         }
     }
 
-    fun addMemory(projectId: String, title: String, text: String, type: String, isPrivate: Boolean, onError: (String) -> Unit) {
+    fun addMemory(
+        projectId: String,
+        title: String,
+        text: String,
+        type: String,
+        isPrivate: Boolean,
+        onSuccess: () -> Unit,
+        onError: (String) -> Unit
+    ) {
         viewModelScope.launch {
             repository.addMemoryEntry(projectId, title, text, type, isPrivate)
                 .onSuccess {
                     showToast("Memory entry saved locally")
+                    onSuccess()
                 }
                 .onFailure { onError(it.message ?: "Could not save memory") }
         }
@@ -1202,13 +1212,50 @@ class AppViewModel(
             return
         }
 
+        val currentSettings = settings.value
+        val engine = EngineType.fromId(currentSettings.engineId)
+
         viewModelScope.launch {
             _studio.update { it.copy(isLoadingClarify = true, errorMessage = null) }
             try {
-                val questions = withContext(Dispatchers.Default) {
-                    PromptCoachingEngine.generateOfflineClarifyingQuestions(trimmed)
+                var liveQuestions: List<ClarifyingQuestion> = emptyList()
+                var fallbackNote: String? = null
+                if (engine != EngineType.OFFLINE) {
+                    val (sys, user) = PromptCoachingEngine.buildLiveClarifyPrompts(trimmed)
+                    val keys = repository.getApiKeys()
+                    when (val res = providerClient.generateOnce(
+                        engine = engine,
+                        settings = currentSettings.provider,
+                        apiKeys = keys,
+                        systemPrompt = sys,
+                        userMessage = user,
+                        maskPii = currentSettings.maskPiiBeforeSending
+                    )) {
+                        is ProviderResult.Success -> {
+                            liveQuestions = PromptCoachingEngine.parseClarifyingQuestionsJson(res.text)
+                            if (liveQuestions.isEmpty()) {
+                                fallbackNote = "Used local clarifying questions."
+                            }
+                        }
+                        is ProviderResult.Error -> {
+                            fallbackNote = "${engine.label} unavailable — using local clarifying questions."
+                        }
+                    }
                 }
-                _studio.update { it.copy(isLoadingClarify = false, clarifyingQuestions = questions) }
+                val questions = if (liveQuestions.isNotEmpty()) {
+                    liveQuestions
+                } else {
+                    withContext(Dispatchers.Default) {
+                        PromptCoachingEngine.generateOfflineClarifyingQuestions(trimmed)
+                    }
+                }
+                _studio.update {
+                    it.copy(
+                        isLoadingClarify = false,
+                        clarifyingQuestions = questions,
+                        statusNotice = fallbackNote ?: it.statusNotice
+                    )
+                }
             } catch (ce: CancellationException) {
                 throw ce
             } catch (e: Exception) {
@@ -1280,8 +1327,34 @@ class AppViewModel(
         viewModelScope.launch {
             _studio.update { it.copy(isLoadingVariants = true, errorMessage = null) }
             try {
-                val (rawVariants, modelLabel) = withContext(Dispatchers.Default) {
-                    PromptCoachingEngine.generateOfflineVariants(request, frameworks.value) to "Offline Templates"
+                var liveVariants: List<com.example.domain.PromptVariantDraft> = emptyList()
+                var liveError: String? = null
+                if (engine != EngineType.OFFLINE) {
+                    val (sys, user) = PromptCoachingEngine.buildLiveVariantsPrompts(request)
+                    val keys = repository.getApiKeys()
+                    when (val res = providerClient.generateOnce(
+                        engine = engine,
+                        settings = currentSettings.provider,
+                        apiKeys = keys,
+                        systemPrompt = sys,
+                        userMessage = user,
+                        maskPii = currentSettings.maskPiiBeforeSending
+                    )) {
+                        is ProviderResult.Success -> {
+                            liveVariants = PromptCoachingEngine.parseVariantsJson(res.text)
+                            if (liveVariants.isEmpty()) liveError = "Could not parse live variants"
+                        }
+                        is ProviderResult.Error -> {
+                            liveError = res.message
+                        }
+                    }
+                }
+                val (rawVariants, modelLabel) = if (liveVariants.isNotEmpty()) {
+                    liveVariants to engine.label
+                } else {
+                    withContext(Dispatchers.Default) {
+                        PromptCoachingEngine.generateOfflineVariants(request, frameworks.value) to "Offline Templates"
+                    }
                 }
                 val options = withContext(Dispatchers.Default) {
                     rawVariants.map { v ->
@@ -1299,7 +1372,11 @@ class AppViewModel(
                     it.copy(
                         isLoadingVariants = false,
                         variants = options,
-                        statusNotice = "Generated ${options.size} competing variants via $modelLabel."
+                        statusNotice = if (liveError != null) {
+                            "${engine.label} unavailable ($liveError). Showing offline variants."
+                        } else {
+                            "Generated ${options.size} competing variants via $modelLabel."
+                        }
                     )
                 }
             } catch (ce: CancellationException) {
@@ -1330,7 +1407,12 @@ class AppViewModel(
 
     fun applyVariant(variant: PromptVariantOption) {
         val orig = _studio.value.originalDraftBeforeResult.ifBlank { _studio.value.draft }
-        val resolvedFw = frameworks.value.find { it.id == "costar" } ?: frameworks.value.first()
+        val targetFwId = when (variant.id) {
+            "concise" -> "concise"
+            "reasoning" -> "chain-of-thought"
+            else -> "create"
+        }
+        val resolvedFw = frameworks.value.find { it.id == targetFwId } ?: frameworks.value.first()
         viewModelScope.launch {
             finalizeStudioResult(
                 originalDraft = orig,
