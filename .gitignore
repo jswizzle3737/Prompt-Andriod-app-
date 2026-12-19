@@ -16,3 +16,12 @@ firebase-debug.log
 # Local OS metadata
 .DS_Store
 Thumbs.db
+
+# Release signing credentials — never commit these.
+*.keystore
+*.jks
+*.p12
+*.keystore.base64
+*.jks.base64
+keystore.properties
+signing.properties
