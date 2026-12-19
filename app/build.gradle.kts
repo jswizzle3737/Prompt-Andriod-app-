@@ -16,7 +16,7 @@ android {
         applicationId = "com.aistudio.promptoptimizer.qxvmkp"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
+        versionCode = 3
         versionName = "3.1.0"
     }
 
