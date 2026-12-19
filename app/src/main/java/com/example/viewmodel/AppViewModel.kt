@@ -761,7 +761,7 @@ class AppViewModel(
         }
 
         if (saveHistory) {
-            val histEntry = repository.recordHistory(
+            repository.recordHistory(
                 original = originalDraft,
                 optimized = outputText,
                 frameworkId = resolvedFw.id,
@@ -1182,6 +1182,8 @@ class AppViewModel(
     fun setSecurePrivateMemoryScreen(enabled: Boolean) {
         viewModelScope.launch { repository.updateSettings { it.copy(securePrivateMemoryScreen = enabled) } }
     }
+
+    suspend fun needsOnboarding(): Boolean = !repository.getCurrentSettings().hasCompletedOnboarding
 
     fun completeOnboarding() {
         viewModelScope.launch { repository.updateSettings { it.copy(hasCompletedOnboarding = true) } }

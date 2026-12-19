@@ -199,7 +199,8 @@ class CoreDomainUnitTest {
     @Test
     fun providerSettings_defaultsToStableClaudeModel() {
         val settings = com.example.model.ProviderSettings()
-        assertEquals("claude-3-5-sonnet-20241022", settings.anthropicModel)
+        assertEquals("claude-opus-5-5", settings.anthropicModel)
+        assertTrue(settings.anthropicModel !in com.example.model.RETIRED_ANTHROPIC_MODELS)
     }
 
     @Test

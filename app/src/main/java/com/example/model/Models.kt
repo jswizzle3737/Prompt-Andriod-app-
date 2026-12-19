@@ -191,6 +191,11 @@ data class ProviderApiKeys(
     override fun toString(): String = "ProviderApiKeys(redacted)"
 }
 
+const val DEFAULT_ANTHROPIC_MODEL = "claude-opus-5-5"
+
+/** Retired Claude IDs older versions saved as defaults; replaced on load so requests stop failing. */
+val RETIRED_ANTHROPIC_MODELS = setOf("claude-3-5-sonnet-20241022")
+
 /**
  * Non-secret provider routing settings safe for DataStore preferences.
  */
@@ -199,7 +204,7 @@ data class ProviderSettings(
     val freeLlmApiUrl: String = "http://127.0.0.1:31415",
     val freeLlmApiModel: String = "auto",
     val openAiModel: String = "gpt-4o-mini",
-    val anthropicModel: String = "claude-3-5-sonnet-20241022",
+    val anthropicModel: String = DEFAULT_ANTHROPIC_MODEL,
     val geminiModel: String = "gemini-2.5-flash",
     val openRouterModel: String = "openrouter/auto",
     val timeoutSeconds: Int = 45

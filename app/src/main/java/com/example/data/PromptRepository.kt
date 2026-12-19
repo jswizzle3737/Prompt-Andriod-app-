@@ -19,6 +19,8 @@ import com.example.domain.PromptEngine
 import com.example.domain.SecretsGuard
 import com.example.model.AppSettings
 import com.example.model.BackupConflictStrategy
+import com.example.model.DEFAULT_ANTHROPIC_MODEL
+import com.example.model.RETIRED_ANTHROPIC_MODELS
 import com.example.model.EmailStylePreset
 import com.example.model.EmailStyleSample
 import com.example.model.HistoryEntry
@@ -92,6 +94,9 @@ class PromptRepository(private val context: Context) {
 
     suspend fun initialize() = withContext(Dispatchers.IO) {
         migrateLegacyPlaintextKeysIfNeeded()
+        if (getCurrentSettings().provider.anthropicModel in RETIRED_ANTHROPIC_MODELS) {
+            updateSettings { it.copy(provider = it.provider.copy(anthropicModel = DEFAULT_ANTHROPIC_MODEL)) }
+        }
         _apiKeys.value = vault.loadKeys()
         migrateLegacyJsonFilesIfNeeded()
 
