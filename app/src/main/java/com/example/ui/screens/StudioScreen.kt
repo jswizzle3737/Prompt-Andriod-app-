@@ -146,6 +146,8 @@ fun StudioScreen(
     onSelectIntensity: (OptimizationIntensity) -> Unit,
     onSelectTargetProfile: (String) -> Unit,
     onSelectProfile: (String) -> Unit,
+    onSelectOutputLanguage: (String) -> Unit,
+    onResetOptions: () -> Unit,
     onSelectDiffViewMode: (DiffViewMode) -> Unit,
     onAcceptResult: () -> Unit,
     onRevertResult: () -> Unit,
@@ -179,18 +181,15 @@ fun StudioScreen(
 
     var showSaveDialog by remember { mutableStateOf(false) }
     var showOptions by remember { mutableStateOf(false) }
+    var showMoreActions by remember { mutableStateOf(false) }
     var showResultDetails by remember { mutableStateOf(false) }
     var showFullScreenDiff by remember { mutableStateOf(false) }
 
     val draftWords = remember(state.draft) { ScorerAndDiff.wordCount(state.draft) }
 
-    val activeFrameworkLabel = remember(state.selectedFrameworkId, frameworks) {
-        if (state.selectedFrameworkId == "auto") "Auto"
-        else frameworks.find { it.id == state.selectedFrameworkId }?.name ?: "Auto"
-    }
     val customizedControlCount = remember(
         state.selectedFrameworkId, state.selectedModeId, state.selectedIntensity,
-        state.selectedTargetProfileId, state.selectedProfileId, state.attachedMemoryIds
+        state.selectedTargetProfileId, state.selectedProfileId, state.attachedMemoryIds, state.outputLanguage
     ) {
         listOf(
             state.selectedFrameworkId != "auto",
@@ -198,9 +197,14 @@ fun StudioScreen(
             state.selectedIntensity != OptimizationIntensity.BALANCED,
             state.selectedTargetProfileId.isNotEmpty(),
             state.selectedProfileId.isNotEmpty(),
+            state.outputLanguage != "Auto",
             state.attachedMemoryIds.isNotEmpty()
         ).count { it }
     }
+    val optionsSummary = remember(
+        state.selectedFrameworkId, state.selectedModeId, state.selectedIntensity, state.selectedTargetProfileId,
+        state.selectedProfileId, state.outputLanguage, state.attachedMemoryIds, frameworks
+    ) { optionsSummary(state, frameworks) }
     val detailsExpanded = showResultDetails || state.diffViewMode != DiffViewMode.FINAL
     val isSensitiveCopy = state.detectedSecrets.isNotEmpty() || state.lastMaskedPii || state.attachedMemoryIds.isNotEmpty()
 
@@ -385,11 +389,25 @@ fun StudioScreen(
                         Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(20.dp))
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = if (state.selectedFrameworkId == "auto") "Optimize" else "Optimize · $activeFrameworkLabel",
+                            text = "Optimize",
                             style = MaterialTheme.typography.labelLarge
                         )
                     }
                 }
+            }
+
+            if (optionsSummary.isNotEmpty()) {
+                Text(
+                    text = optionsSummary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(MaterialTheme.shapes.small)
+                        .clickable { showOptions = true }
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                        .testTag("studio_options_summary")
+                )
             }
 
             // 3. A few one-tap actions, only once there's something to act on
@@ -409,6 +427,12 @@ fun StudioScreen(
                             modifier = Modifier.testTag("quick_action_${action.id}")
                         )
                     }
+                    AssistChip(
+                        onClick = { showMoreActions = true },
+                        label = { Text("More") },
+                        leadingIcon = { Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        modifier = Modifier.testTag("quick_action_more")
+                    )
                 }
             }
 
@@ -494,7 +518,7 @@ fun StudioScreen(
                                 )
                                 if (state.resolvedFrameworkName.isNotBlank()) {
                                     Text(
-                                        text = "${state.resolvedFrameworkName} · ${state.usedEngineLabel}",
+                                        text = "${state.resolvedFrameworkName} structure, ${state.usedEngineLabel}",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -712,16 +736,25 @@ fun StudioScreen(
             onSelectIntensity = onSelectIntensity,
             onSelectTargetProfile = onSelectTargetProfile,
             onSelectProfile = onSelectProfile,
+            onSelectOutputLanguage = onSelectOutputLanguage,
             onToggleMemory = onToggleMemory,
-            onRunTool = { action ->
-                showOptions = false
+            onReset = onResetOptions,
+            onDismiss = { showOptions = false }
+        )
+    }
+
+    if (showMoreActions) {
+        MoreActionsSheet(
+            state = state,
+            onRun = { action ->
+                showMoreActions = false
                 action()
             },
             onRequestClarify = onRequestClarify,
             onGenerateVariants = onGenerateVariants,
             onOptimize = onOptimize,
             onRunWorkflow = onRunWorkflow,
-            onDismiss = { showOptions = false }
+            onDismiss = { showMoreActions = false }
         )
     }
 
@@ -826,6 +859,25 @@ private fun ResultAction(icon: ImageVector, label: String, tag: String, onClick:
     }
 }
 
+private val OUTPUT_LANGUAGES = listOf(
+    "Auto", "English", "French", "Spanish", "Portuguese", "German", "Italian", "Chinese", "Japanese", "Korean", "Hindi", "Arabic"
+)
+
+/** One readable line describing only what's been changed from the defaults. */
+private fun optionsSummary(state: StudioUiState, frameworks: List<PromptFramework>): String {
+    val parts = buildList {
+        PromptEngine.MODES.find { it.id == state.selectedModeId && it.id != "auto" }?.let { add(it.name) }
+        PromptEngine.TARGET_PROFILES.find { it.id == state.selectedTargetProfileId }?.let { add("for ${it.name}") }
+        if (state.selectedIntensity != OptimizationIntensity.BALANCED) add("${state.selectedIntensity.label.lowercase()} changes")
+        frameworks.find { it.id == state.selectedFrameworkId }?.let { add("${it.name} structure") }
+        PromptEngine.DEFAULT_PROFILES.find { it.id == state.selectedProfileId }?.let { add("${it.name.lowercase()} style") }
+        if (state.outputLanguage != "Auto") add("in ${state.outputLanguage}")
+        val notes = state.attachedMemoryIds.size
+        if (notes > 0) add("$notes ${if (notes == 1) "note" else "notes"} added")
+    }
+    return parts.joinToString(", ").replaceFirstChar { it.uppercase() }
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun OptimizeOptionsSheet(
@@ -838,16 +890,15 @@ private fun OptimizeOptionsSheet(
     onSelectIntensity: (OptimizationIntensity) -> Unit,
     onSelectTargetProfile: (String) -> Unit,
     onSelectProfile: (String) -> Unit,
+    onSelectOutputLanguage: (String) -> Unit,
     onToggleMemory: (String) -> Unit,
-    onRunTool: (() -> Unit) -> Unit,
-    onRequestClarify: () -> Unit,
-    onGenerateVariants: () -> Unit,
-    onOptimize: (String?) -> Unit,
-    onRunWorkflow: (String) -> Unit,
+    onReset: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val hasDraft = state.draft.isNotBlank() && !state.isOptimizing
+    val selectedMode = PromptEngine.MODES.find { it.id == state.selectedModeId }
+    val selectedFramework = frameworks.find { it.id == state.selectedFrameworkId }
+    val selectedProfile = PromptEngine.DEFAULT_PROFILES.find { it.id == state.selectedProfileId }
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         Column(
@@ -857,26 +908,59 @@ private fun OptimizeOptionsSheet(
                 .padding(horizontal = 20.dp)
                 .navigationBarsPadding()
                 .padding(bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Options", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                if (customizedCount > 0) {
-                    TextButton(
-                        onClick = {
-                            onSelectFramework("auto")
-                            onSelectMode("auto")
-                            onSelectIntensity(OptimizationIntensity.BALANCED)
-                            onSelectTargetProfile("")
-                            onSelectProfile("")
-                            state.attachedMemoryIds.toList().forEach(onToggleMemory)
-                        },
-                        modifier = Modifier.testTag("studio_reset_controls_button")
-                    ) { Text("Reset") }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Options", style = MaterialTheme.typography.titleLarge)
+                    Text(
+                        text = "Your choices are kept for next time.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                TextButton(
+                    onClick = onReset,
+                    enabled = customizedCount > 0,
+                    modifier = Modifier.testTag("studio_reset_controls_button")
+                ) { Text("Reset") }
+            }
+
+            OptionGroup("What it's for", helper = selectedMode?.description) {
+                ChipFlow {
+                    PromptEngine.MODES.forEach { mode ->
+                        FilterChip(
+                            selected = state.selectedModeId == mode.id,
+                            onClick = { onSelectMode(mode.id) },
+                            label = { Text(mode.name) },
+                            modifier = Modifier.testTag("mode_chip_${mode.id}")
+                        )
+                    }
                 }
             }
 
-            OptionGroup("How much to change") {
+            OptionGroup(
+                "Which AI will read it",
+                helper = if (state.selectedTargetProfileId.isEmpty()) "Works well with any assistant." else "Shaped to how this assistant reads prompts."
+            ) {
+                ChipFlow {
+                    FilterChip(
+                        selected = state.selectedTargetProfileId.isEmpty(),
+                        onClick = { onSelectTargetProfile("") },
+                        label = { Text("Any") }
+                    )
+                    PromptEngine.TARGET_PROFILES.forEach { target ->
+                        FilterChip(
+                            selected = state.selectedTargetProfileId == target.id,
+                            onClick = { onSelectTargetProfile(target.id) },
+                            label = { Text(target.name) },
+                            modifier = Modifier.testTag("target_chip_${target.id}")
+                        )
+                    }
+                }
+            }
+
+            OptionGroup("How much to change", helper = state.selectedIntensity.description) {
                 SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                     OptimizationIntensity.entries.forEachIndexed { idx, level ->
                         SegmentedButton(
@@ -889,7 +973,10 @@ private fun OptimizeOptionsSheet(
                 }
             }
 
-            OptionGroup("Structure") {
+            OptionGroup(
+                "Structure",
+                helper = selectedFramework?.tagline ?: "Picks the best layout for what you wrote."
+            ) {
                 ChipFlow {
                     FilterChip(
                         selected = state.selectedFrameworkId == "auto",
@@ -908,36 +995,10 @@ private fun OptimizeOptionsSheet(
                 }
             }
 
-            OptionGroup("Task") {
-                ChipFlow {
-                    PromptEngine.MODES.forEach { mode ->
-                        FilterChip(
-                            selected = state.selectedModeId == mode.id,
-                            onClick = { onSelectMode(mode.id) },
-                            label = { Text(mode.name) }
-                        )
-                    }
-                }
-            }
-
-            OptionGroup("Written for") {
-                ChipFlow {
-                    FilterChip(
-                        selected = state.selectedTargetProfileId.isEmpty(),
-                        onClick = { onSelectTargetProfile("") },
-                        label = { Text("Any AI") }
-                    )
-                    PromptEngine.TARGET_PROFILES.forEach { target ->
-                        FilterChip(
-                            selected = state.selectedTargetProfileId == target.id,
-                            onClick = { onSelectTargetProfile(target.id) },
-                            label = { Text(target.name) }
-                        )
-                    }
-                }
-            }
-
-            OptionGroup("Instructions") {
+            OptionGroup(
+                "Style",
+                helper = if (selectedProfile == null) "No extra style rules." else "Adds ${selectedProfile.name.lowercase()} wording and checks."
+            ) {
                 ChipFlow {
                     FilterChip(
                         selected = state.selectedProfileId.isEmpty(),
@@ -948,77 +1009,44 @@ private fun OptimizeOptionsSheet(
                         FilterChip(
                             selected = state.selectedProfileId == profile.id,
                             onClick = { onSelectProfile(profile.id) },
-                            label = { Text(profile.name) }
+                            label = { Text(profile.name) },
+                            modifier = Modifier.testTag("style_chip_${profile.id}")
                         )
                     }
                 }
             }
 
-            OptionGroup("Background notes (${state.attachedMemoryIds.size} of 3)") {
-                if (attachableMemories.isEmpty()) {
-                    Text(
-                        text = "Add notes in Settings → Memory to use them here.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                } else {
+            OptionGroup(
+                "Language of the answer",
+                helper = if (state.outputLanguage == "Auto") "Same language as your prompt." else "The AI is asked to answer in ${state.outputLanguage}."
+            ) {
+                ChipFlow {
+                    OUTPUT_LANGUAGES.forEach { lang ->
+                        FilterChip(
+                            selected = state.outputLanguage == lang,
+                            onClick = { onSelectOutputLanguage(lang) },
+                            label = { Text(lang) },
+                            modifier = Modifier.testTag("language_chip_${lang.lowercase()}")
+                        )
+                    }
+                }
+            }
+
+            OptionGroup(
+                "Background notes",
+                helper = if (attachableMemories.isEmpty()) "Add notes in Settings, then Memory, to use them here."
+                else "Up to 3 notes are sent along as background. ${state.attachedMemoryIds.size} of 3 added."
+            ) {
+                if (attachableMemories.isNotEmpty()) {
                     ChipFlow {
                         attachableMemories.take(12).forEach { mem ->
                             FilterChip(
                                 selected = mem.id in state.attachedMemoryIds,
                                 onClick = { onToggleMemory(mem.id) },
+                                enabled = mem.id in state.attachedMemoryIds || state.attachedMemoryIds.size < 3,
                                 label = { Text(mem.title.take(28)) }
                             )
                         }
-                    }
-                }
-            }
-
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-            OptionGroup("Tools") {
-                if (!hasDraft) {
-                    Text(
-                        text = "Type a prompt first to use these.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                ChipFlow {
-                    AssistChip(
-                        onClick = { onRunTool(onRequestClarify) },
-                        enabled = hasDraft && !state.isLoadingClarify,
-                        leadingIcon = { Icon(Icons.AutoMirrored.Outlined.HelpOutline, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                        label = { Text("Ask me questions first") },
-                        modifier = Modifier.testTag("studio_clarify_button")
-                    )
-                    AssistChip(
-                        onClick = { onRunTool(onGenerateVariants) },
-                        enabled = hasDraft && !state.isLoadingVariants,
-                        leadingIcon = { Icon(Icons.Outlined.Layers, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                        label = { Text(stringResource(R.string.action_variants)) },
-                        modifier = Modifier.testTag("studio_variants_button")
-                    )
-                    PromptEngine.QUICK_ACTIONS.drop(VISIBLE_QUICK_ACTIONS).forEach { action ->
-                        AssistChip(
-                            onClick = { onRunTool { onOptimize(action.id) } },
-                            enabled = hasDraft,
-                            label = { Text(action.label) }
-                        )
-                    }
-                }
-            }
-
-            OptionGroup("Multi-step") {
-                ChipFlow {
-                    PromptEngine.DEFAULT_WORKFLOWS.forEach { wf ->
-                        AssistChip(
-                            onClick = { onRunTool { onRunWorkflow(wf.id) } },
-                            enabled = hasDraft,
-                            leadingIcon = { Icon(Icons.Outlined.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                            label = { Text("${wf.name} · ${wf.steps.size} steps") },
-                            modifier = Modifier.testTag("workflow_${wf.id}")
-                        )
                     }
                 }
             }
@@ -1027,18 +1055,105 @@ private fun OptimizeOptionsSheet(
                 onClick = onDismiss,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp),
+                    .height(48.dp)
+                    .testTag("studio_options_done"),
                 shape = MaterialTheme.shapes.medium
             ) { Text("Done") }
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-private fun OptionGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
+private fun MoreActionsSheet(
+    state: StudioUiState,
+    onRun: (() -> Unit) -> Unit,
+    onRequestClarify: () -> Unit,
+    onGenerateVariants: () -> Unit,
+    onOptimize: (String?) -> Unit,
+    onRunWorkflow: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val enabled = state.draft.isNotBlank() && !state.isOptimizing
+
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .navigationBarsPadding()
+                .padding(bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp)
+        ) {
+            Text("More ways to optimize", style = MaterialTheme.typography.titleLarge)
+
+            OptionGroup("Before rewriting") {
+                ChipFlow {
+                    AssistChip(
+                        onClick = { onRun(onRequestClarify) },
+                        enabled = enabled && !state.isLoadingClarify,
+                        leadingIcon = { Icon(Icons.AutoMirrored.Outlined.HelpOutline, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        label = { Text("Ask me questions first") },
+                        modifier = Modifier.testTag("studio_clarify_button")
+                    )
+                    AssistChip(
+                        onClick = { onRun(onGenerateVariants) },
+                        enabled = enabled && !state.isLoadingVariants,
+                        leadingIcon = { Icon(Icons.Outlined.Layers, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        label = { Text("Show 3 versions") },
+                        modifier = Modifier.testTag("studio_variants_button")
+                    )
+                }
+            }
+
+            OptionGroup("Rewrite as") {
+                ChipFlow {
+                    PromptEngine.QUICK_ACTIONS.drop(VISIBLE_QUICK_ACTIONS).forEach { action ->
+                        AssistChip(
+                            onClick = { onRun { onOptimize(action.id) } },
+                            enabled = enabled,
+                            label = { Text(action.label) },
+                            modifier = Modifier.testTag("quick_action_${action.id}")
+                        )
+                    }
+                }
+            }
+
+            OptionGroup("Run several steps", helper = "Each step rewrites the result of the one before.") {
+                ChipFlow {
+                    PromptEngine.DEFAULT_WORKFLOWS.forEach { wf ->
+                        AssistChip(
+                            onClick = { onRun { onRunWorkflow(wf.id) } },
+                            enabled = enabled,
+                            leadingIcon = { Icon(Icons.Outlined.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            label = { Text("${wf.name} (${wf.steps.size} steps)") },
+                            modifier = Modifier.testTag("workflow_${wf.id}")
+                        )
+                    }
+                }
+            }
+
+            if (!enabled) {
+                Text(
+                    text = "Type a prompt first to use these.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun OptionGroup(title: String, helper: String? = null, content: @Composable ColumnScope.() -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
         content()
+        if (!helper.isNullOrBlank()) {
+            Text(helper, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
 }
 
