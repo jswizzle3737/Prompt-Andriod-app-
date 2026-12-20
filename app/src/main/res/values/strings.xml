@@ -53,4 +53,7 @@
     <string name="widget_recent_heading">RECENT PROMPTS</string>
     <string name="widget_empty_pinned">Star prompts in Library to pin them here for 1-tap copy.</string>
     <string name="widget_copied_toast">Copied \"%1$s\"</string>
+    <string name="settings_rate_review_title">Rate &amp; review</string>
+    <string name="settings_rate_review_body">Leave a rating or review on Google Play.</string>
+    <string name="settings_rate_review_unavailable">Couldn\'t open Google Play on this device.</string>
 </resources>

@@ -88,6 +88,7 @@ import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.MemoryScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.StudioScreen
+import com.example.review.InAppReviewManager
 import com.example.ui.theme.LocalExtendedColors
 import com.example.ui.theme.PromptOptimizerTheme
 import com.example.viewmodel.AppViewModel
@@ -217,6 +218,7 @@ private fun PromptOptimizerShell(
     val smartShareBanner by viewModel.smartShareBanner.collectAsStateWithLifecycle()
     val pendingNavRoute by viewModel.pendingNavRoute.collectAsStateWithLifecycle()
     val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
+    val pendingInAppReview by viewModel.pendingInAppReview.collectAsStateWithLifecycle()
     val analytics by viewModel.analytics.collectAsStateWithLifecycle()
 
     var showStarterPacks by remember { mutableStateOf(false) }
@@ -269,6 +271,15 @@ private fun PromptOptimizerShell(
         viewModel.consumeToast()
     }
 
+    LaunchedEffect(pendingInAppReview) {
+        if (!pendingInAppReview) return@LaunchedEffect
+        viewModel.consumePendingInAppReview()
+        val launched = InAppReviewManager.requestAndLaunchInAppReview(context)
+        if (launched) {
+            viewModel.markInAppReviewPrompted()
+        }
+    }
+
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = navBackStackEntry?.destination
     val activeEngine = EngineType.fromId(settings.engineId)
@@ -278,6 +289,7 @@ private fun PromptOptimizerShell(
     val scope = rememberCoroutineScope()
     val clearedMessage = stringResource(R.string.cleared_prompt)
     val undoLabel = stringResource(R.string.action_undo)
+    val reviewUnavailableMessage = stringResource(R.string.settings_rate_review_unavailable)
 
     fun clearStudioWithUndo() {
         viewModel.clearStudio()
@@ -554,6 +566,11 @@ private fun PromptOptimizerShell(
                                 onImportBackupJson = viewModel::importBackupJson,
                                 onOpenInsights = { showAnalytics = true },
                                 onOpenOnboarding = { showOnboarding = true },
+                                onRateAndReview = {
+                                    if (!InAppReviewManager.openPlayStoreListing(context)) {
+                                        viewModel.showToast(reviewUnavailableMessage)
+                                    }
+                                },
                                 onToast = viewModel::showToast
                             )
                         }

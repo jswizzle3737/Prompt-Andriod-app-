@@ -77,7 +77,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.data.ImportSummary
 import com.example.model.AppSettings
 import com.example.model.BackupConflictStrategy
@@ -150,6 +152,7 @@ fun SettingsScreen(
     onImportBackupJson: suspend (rawText: String, strategy: BackupConflictStrategy, passphrase: String?) -> Result<ImportSummary>,
     onOpenInsights: () -> Unit,
     onOpenOnboarding: () -> Unit,
+    onRateAndReview: () -> Unit,
     onToast: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -571,6 +574,12 @@ fun SettingsScreen(
                 NavRow("Starter prompts", "Ready-made prompts to add to your Library.", onOpenStarterPacks, "settings_open_starter_packs")
                 NavRow("Shortcuts guide", "Use the app from any text, the home screen, or Quick Settings.", onOpenOnboarding, "settings_open_onboarding_button")
                 NavRow("Your stats", "How much your prompts improve over time.", onOpenInsights, "settings_open_insights_button")
+                NavRow(
+                    title = stringResource(R.string.settings_rate_review_title),
+                    body = stringResource(R.string.settings_rate_review_body),
+                    onClick = onRateAndReview,
+                    tag = "settings_rate_review_button"
+                )
             }
 
             Text(

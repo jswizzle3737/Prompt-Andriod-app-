@@ -235,6 +235,10 @@ data class AppSettings(
     val maskPiiBeforeSending: Boolean = true,
     val securePrivateMemoryScreen: Boolean = true,
     val hasCompletedOnboarding: Boolean = false,
+    val firstLaunchEpochMs: Long = 0L,
+    val completedOptimizationsCount: Int = 0,
+    val lastReviewPromptEpochMs: Long = 0L,
+    val reviewPromptCount: Int = 0,
     val provider: ProviderSettings = ProviderSettings()
 )
 

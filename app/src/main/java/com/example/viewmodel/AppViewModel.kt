@@ -47,6 +47,7 @@ import com.example.model.SmartShareBanner
 import com.example.network.AiProviderClient
 import com.example.network.ProviderResult
 import com.example.network.StreamEvent
+import com.example.review.InAppReviewPolicy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -213,6 +214,9 @@ class AppViewModel(
 
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
+
+    private val _pendingInAppReview = MutableStateFlow(false)
+    val pendingInAppReview: StateFlow<Boolean> = _pendingInAppReview.asStateFlow()
 
     private var studioStreamJob: Job? = null
     private var emailStreamJob: Job? = null
@@ -528,6 +532,7 @@ class AppViewModel(
             )
         }
         showToast("Accepted rewrite into draft")
+        maybeTriggerInAppReview()
     }
 
     fun revertToOriginalDraft() {
@@ -827,6 +832,7 @@ class AppViewModel(
                 score = metrics.score.score
             )
         }
+        repository.recordOptimizationCompleted()
     }
 
     fun runWorkflow(workflowId: String) {
@@ -887,6 +893,31 @@ class AppViewModel(
                 engine = st.usedEngineLabel
             )
             showToast("Saved to Prompt Library")
+            checkInAppReviewEligibility()
+        }
+    }
+
+    private fun maybeTriggerInAppReview() {
+        viewModelScope.launch {
+            checkInAppReviewEligibility()
+        }
+    }
+
+    private suspend fun checkInAppReviewEligibility() {
+        if (_pendingInAppReview.value) return
+        val current = repository.getCurrentSettings()
+        if (InAppReviewPolicy.shouldRequestInAppReview(current, System.currentTimeMillis())) {
+            _pendingInAppReview.value = true
+        }
+    }
+
+    fun consumePendingInAppReview() {
+        _pendingInAppReview.value = false
+    }
+
+    fun markInAppReviewPrompted() {
+        viewModelScope.launch {
+            repository.recordReviewPromptAttempt()
         }
     }
 

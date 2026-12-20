@@ -94,9 +94,16 @@ class PromptRepository(private val context: Context) {
 
     suspend fun initialize() = withContext(Dispatchers.IO) {
         migrateLegacyPlaintextKeysIfNeeded()
-        val provider = getCurrentSettings().provider
-        if (provider.withRetiredModelsReplaced() != provider) {
-            updateSettings { it.copy(provider = it.provider.withRetiredModelsReplaced()) }
+        val current = getCurrentSettings()
+        val migratedProvider = current.provider.withRetiredModelsReplaced()
+        if (migratedProvider != current.provider || current.firstLaunchEpochMs == 0L) {
+            val now = System.currentTimeMillis()
+            updateSettings {
+                it.copy(
+                    provider = it.provider.withRetiredModelsReplaced(),
+                    firstLaunchEpochMs = if (it.firstLaunchEpochMs == 0L) now else it.firstLaunchEpochMs
+                )
+            }
         }
         _apiKeys.value = vault.loadKeys()
         migrateLegacyJsonFilesIfNeeded()
@@ -167,6 +174,27 @@ class PromptRepository(private val context: Context) {
     }
 
     // --- Settings & Hardware-Backed Keys ---
+    suspend fun recordOptimizationCompleted(): AppSettings {
+        var updated = AppSettings()
+        updateSettings { current ->
+            val now = System.currentTimeMillis()
+            current.copy(
+                firstLaunchEpochMs = if (current.firstLaunchEpochMs == 0L) now else current.firstLaunchEpochMs,
+                completedOptimizationsCount = current.completedOptimizationsCount + 1
+            ).also { updated = it }
+        }
+        return updated
+    }
+
+    suspend fun recordReviewPromptAttempt(nowMs: Long = System.currentTimeMillis()) {
+        updateSettings { current ->
+            current.copy(
+                lastReviewPromptEpochMs = nowMs,
+                reviewPromptCount = current.reviewPromptCount + 1
+            )
+        }
+    }
+
     suspend fun updateSettings(transform: (AppSettings) -> AppSettings) {
         context.dataStore.edit { prefs ->
             val current = prefs[settingsKey]
