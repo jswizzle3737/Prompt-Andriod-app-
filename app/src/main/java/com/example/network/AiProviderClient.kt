@@ -168,6 +168,7 @@ class AiProviderClient {
 
                     val contentType = res.header("Content-Type").orEmpty()
                     val accumulated = StringBuilder()
+                    var streamError: String? = null
 
                     try {
                         if (contentType.contains("text/event-stream", ignoreCase = true)) {
@@ -177,6 +178,10 @@ class AiProviderClient {
                                 if (!line.startsWith("data:")) continue
                                 val data = line.removePrefix("data:").trim()
                                 if (data.isEmpty() || data == "[DONE]") continue
+                                // Anthropic (type=error) and OpenAI/OpenRouter ({"error":...}) can fail
+                                // mid-stream after HTTP 200; surface the real reason instead of "empty text".
+                                streamError = extractSseError(data)
+                                if (streamError != null) break
                                 val delta = extractSseDelta(engine, data)
                                 if (!delta.isNullOrEmpty()) {
                                     accumulated.append(delta)
@@ -192,7 +197,9 @@ class AiProviderClient {
                             accumulated.append(full)
                         }
 
-                        if (!call.isCanceled()) {
+                        if (streamError != null && !call.isCanceled()) {
+                            trySend(StreamEvent.Error(streamError))
+                        } else if (!call.isCanceled()) {
                             val finalText = (payload?.restore?.invoke(accumulated.toString())
                                 ?: accumulated.toString()).trim()
                             if (finalText.isEmpty()) {
@@ -466,6 +473,17 @@ class AiProviderClient {
                 EngineType.OFFLINE -> null
             }
         }.getOrNull()
+    }
+
+    private fun extractSseError(dataJson: String): String? {
+        val root = runCatching { json.parseToJsonElement(dataJson) as? JsonObject }.getOrNull() ?: return null
+        val isErrorEvent = root["type"]?.jsonPrimitive?.contentOrNull == "error"
+        val err = root["error"] ?: return if (isErrorEvent) "Provider reported a stream error." else null
+        return when (err) {
+            is JsonObject -> err["message"]?.jsonPrimitive?.contentOrNull ?: "Provider reported a stream error."
+            is JsonPrimitive -> err.contentOrNull ?: "Provider reported a stream error."
+            else -> "Provider reported a stream error."
+        }
     }
 
     private fun extractFullJsonText(engine: EngineType, raw: String): String {

@@ -85,6 +85,9 @@ object SecretsGuard {
 
     fun hasCredentials(text: String): Boolean = redactCredentials(text) != text
 
+    /** True when text holds a recognised credential or PII (email, phone, SSN-style number). */
+    fun containsSensitive(text: String): Boolean = hasCredentials(text) || PII_REGEX.containsMatchIn(text)
+
     fun cleanGatewayKey(input: String): String {
         return input
             .replace(Regex("[\\u200B-\\u200D\\uFEFF]"), "")

@@ -4,7 +4,6 @@ import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
 import android.view.HapticFeedbackConstants
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -77,12 +76,14 @@ import com.example.domain.PromptEngine
 import com.example.domain.SecretsGuard
 import com.example.domain.SmartShareDetector
 import com.example.model.AppSettings
+import com.example.model.EmailStylePreset
 import com.example.model.EngineType
 import com.example.model.PromptFramework
 import com.example.model.ProviderApiKeys
 import com.example.network.AiProviderClient
 import com.example.network.StreamEvent
 import com.example.ui.components.copyToClipboard
+import com.example.ui.components.showCopyConfirmation
 import com.example.ui.theme.LocalExtendedColors
 import com.example.ui.theme.PromptOptimizerTheme
 import kotlinx.coroutines.Job
@@ -115,12 +116,16 @@ class ProcessTextActivity : ComponentActivity() {
             var settings by remember { mutableStateOf(AppSettings()) }
             var frameworks by remember { mutableStateOf(PromptEngine.DEFAULT_FRAMEWORKS) }
             var apiKeys by remember { mutableStateOf(ProviderApiKeys()) }
+            var emailStyle by remember { mutableStateOf(EmailEngine.DEFAULT_STYLE_PRESETS.first()) }
 
             LaunchedEffect(Unit) {
                 repository.initialize()
                 settings = repository.getCurrentSettings()
                 frameworks = repository.frameworks.first()
                 apiKeys = repository.getApiKeys()
+                // Use the user's saved (and style-learned) Professional preset, not the factory default.
+                val styles = repository.emailStyles.first()
+                emailStyle = styles.firstOrNull { it.id == "professional" } ?: styles.firstOrNull() ?: emailStyle
             }
 
             PromptOptimizerTheme(settings = settings) {
@@ -130,6 +135,7 @@ class ProcessTextActivity : ComponentActivity() {
                     settings = settings,
                     frameworks = frameworks,
                     apiKeys = apiKeys,
+                    emailStyle = emailStyle,
                     providerClient = providerClient,
                     onReplaceInPlace = { replacement ->
                         val resultIntent = Intent().putExtra(Intent.EXTRA_PROCESS_TEXT, replacement)
@@ -150,6 +156,7 @@ private fun ProcessTextSheet(
     settings: AppSettings,
     frameworks: List<PromptFramework>,
     apiKeys: ProviderApiKeys,
+    emailStyle: EmailStylePreset,
     providerClient: AiProviderClient,
     onReplaceInPlace: (String) -> Unit,
     onDismiss: () -> Unit
@@ -184,7 +191,7 @@ private fun ProcessTextSheet(
                 incomingEmail = selectedText,
                 notes = "",
                 currentDraft = selectedText,
-                stylePreset = EmailEngine.DEFAULT_STYLE_PRESETS.first()
+                stylePreset = emailStyle
             )
         } else {
             PromptEngine.generateOfflineOptimization(
@@ -222,7 +229,7 @@ private fun ProcessTextSheet(
                 incomingEmail = selectedText,
                 notes = "",
                 currentDraft = selectedText,
-                stylePreset = EmailEngine.DEFAULT_STYLE_PRESETS.first()
+                stylePreset = emailStyle
             )
             payload.systemPrompt to payload.userMessage
         } else {
@@ -368,6 +375,17 @@ private fun ProcessTextSheet(
                         onClick = { isEmailMode = true; runLocalInstant("reply") },
                         shape = SegmentedButtonDefaults.itemShape(1, 2)
                     ) { Text("Email Reply") }
+                }
+
+                // Pre-flight warning: text selected in Gmail or a chat app often holds addresses and
+                // names. Make it explicit when a live provider would receive it unredacted.
+                val liveEngine = EngineType.fromId(settings.engineId)
+                if (!settings.maskPiiBeforeSending && liveEngine != EngineType.OFFLINE) {
+                    Text(
+                        text = "Redaction is off. Live actions send this text to ${liveEngine.label} without masking emails, phone numbers or keys.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
                 }
 
                 // Quick Actions strip
@@ -541,9 +559,9 @@ private fun ProcessTextSheet(
                                     context = context,
                                     label = "PromptOptimizer Result",
                                     text = outputText.ifBlank { selectedText },
-                                    isSensitive = hasSensitive
+                                    isSensitive = hasSensitive || SecretsGuard.containsSensitive(outputText)
                                 )
-                                Toast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
+                                showCopyConfirmation(context, "Copied to clipboard")
                                 onDismiss()
                             },
                             modifier = Modifier

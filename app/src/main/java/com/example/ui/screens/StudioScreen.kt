@@ -841,7 +841,7 @@ fun StudioScreen(
             originalText = originalSource,
             optimizedText = state.resultText,
             subtitle = "${state.resolvedFrameworkName} · ${state.usedEngineLabel}",
-            initialMode = if (state.diffViewMode == DiffViewMode.FINAL) DiffViewMode.SIDE_BY_SIDE else state.diffViewMode,
+            initialMode = if (state.diffViewMode == DiffViewMode.FINAL) DiffViewMode.INLINE else state.diffViewMode,
             originalScore = state.originalScore?.score,
             optimizedScore = state.score?.score,
             onCopyOriginal = {

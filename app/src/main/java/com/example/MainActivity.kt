@@ -131,7 +131,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        captureIncomingIntent(intent)
+        // Only read the launch intent once: after rotation or process recreation the same
+        // intent is redelivered and would re-show a share banner the user already handled.
+        if (savedInstanceState == null) captureIncomingIntent(intent)
 
         setContent {
             val pendingShare by incomingShareFlow.collectAsStateWithLifecycle()
@@ -153,9 +155,11 @@ class MainActivity : ComponentActivity() {
 
     private fun captureIncomingIntent(intent: Intent?) {
         when (intent?.action) {
-            Intent.ACTION_SEND -> if (intent.type == "text/plain") {
-                val shared = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
-                val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT)?.trim().orEmpty()
+            Intent.ACTION_SEND -> if (intent.type?.startsWith("text/plain") == true) {
+                // Gmail, Chrome and many editors send EXTRA_TEXT as a styled CharSequence (Spanned),
+                // which getStringExtra() returns as null. Read it as a CharSequence instead.
+                val shared = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.trim().orEmpty()
+                val subject = intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT)?.toString()?.trim().orEmpty()
                 if (shared.isNotEmpty()) {
                     incomingShareFlow.value = IncomingSharePayload(shared, subject)
                 }

@@ -42,7 +42,6 @@ class SecureKeyVault(private val context: Context) {
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val vaultFile: File get() = File(context.filesDir, "keystore_api_vault.bin")
-    private val vaultMutex = Mutex()
 
     companion object {
         private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
@@ -52,13 +51,21 @@ class SecureKeyVault(private val context: Context) {
         private const val IV_LEN = 12
         private const val MIN_KDF_ITERATIONS = 10_000
         private const val MAX_KDF_ITERATIONS = 600_000
+
+        /*
+         * Process-wide locks. MainActivity, ProcessTextActivity, QuickLibrarySheetActivity and the
+         * widget each build their own repository, and so their own SecureKeyVault. Per-instance
+         * locks let two of them both see "no key" on first launch, both generate one, and the
+         * second overwrite the Keystore alias, so the saved API keys could no longer be decrypted.
+         */
+        private val vaultMutex = Mutex()
+        private val keyCreationLock = Any()
     }
 
-    @Synchronized
-    private fun getOrCreateKeyStoreKey(): SecretKey {
+    private fun getOrCreateKeyStoreKey(): SecretKey = synchronized(keyCreationLock) {
         val keyStore = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
         val existing = keyStore.getKey(KEY_ALIAS, null) as? SecretKey
-        if (existing != null) return existing
+        if (existing != null) return@synchronized existing
 
         val spec = KeyGenParameterSpec.Builder(
             KEY_ALIAS,
@@ -72,7 +79,7 @@ class SecureKeyVault(private val context: Context) {
 
         val keyGenerator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_PROVIDER)
         keyGenerator.init(spec)
-        return keyGenerator.generateKey()
+        keyGenerator.generateKey()
     }
 
     suspend fun saveKeys(keys: ProviderApiKeys) = withContext(Dispatchers.IO) {

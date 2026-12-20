@@ -142,7 +142,7 @@ fun HistoryList(
             originalText = entry.original,
             optimizedText = entry.optimized,
             subtitle = "${entry.frameworkName} · ${entry.engineId}",
-            initialMode = DiffViewMode.SIDE_BY_SIDE,
+            initialMode = DiffViewMode.INLINE,
             originalScore = origScore,
             optimizedScore = optScore,
             onCopyOriginal = { onCopy(entry.original) },
