@@ -111,9 +111,15 @@ import com.example.ui.components.FullScreenDiffDialog
 import com.example.ui.components.InlineDiffPanel
 import com.example.ui.components.PromptVariantsCard
 import com.example.ui.components.SaveToLibraryDialog
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.text.style.TextOverflow
+import com.example.model.MemoryProject
 import com.example.ui.components.ScoreBadge
 import com.example.ui.components.ScoreBreakdownCard
 import com.example.ui.components.SideBySideDiffPanel
+import com.example.ui.components.StudioQuickNotesSheet
 import com.example.ui.components.VoiceDictationButton
 import com.example.ui.components.copyToClipboard
 import com.example.ui.components.sharePlainText
@@ -136,7 +142,9 @@ fun StudioScreen(
     state: StudioUiState,
     settings: AppSettings,
     frameworks: List<PromptFramework>,
+    memoryProjects: List<MemoryProject>,
     attachableMemories: List<MemoryEntry>,
+    privateMemoryCount: Int,
     smartShareBanner: SmartShareBanner?,
     onDraftChange: (String) -> Unit,
     onRedactSecrets: () -> Unit,
@@ -153,6 +161,8 @@ fun StudioScreen(
     onRevertResult: () -> Unit,
     onSelectVersion: (Int) -> Unit,
     onToggleMemory: (String) -> Unit,
+    onQuickAddAndAttachMemory: (projectId: String?, title: String, text: String, onSuccess: () -> Unit, onError: (String) -> Unit) -> Unit,
+    onOpenMemory: () -> Unit,
     onOptimize: (quickActionId: String?) -> Unit,
     onCancelStream: () -> Unit,
     onOfflineFallback: () -> Unit,
@@ -181,9 +191,17 @@ fun StudioScreen(
 
     var showSaveDialog by remember { mutableStateOf(false) }
     var showOptions by remember { mutableStateOf(false) }
+    var showQuickNotes by remember { mutableStateOf(false) }
     var showMoreActions by remember { mutableStateOf(false) }
     var showResultDetails by remember { mutableStateOf(false) }
     var showFullScreenDiff by remember { mutableStateOf(false) }
+    var clarifyNudgeDismissed by remember { mutableStateOf(false) }
+
+    LaunchedEffect(state.draft.isBlank()) {
+        if (state.draft.isBlank()) {
+            clarifyNudgeDismissed = false
+        }
+    }
 
     val draftWords = remember(state.draft) { ScorerAndDiff.wordCount(state.draft) }
 
@@ -394,6 +412,42 @@ fun StudioScreen(
                         )
                     }
                 }
+            }
+
+            // 2b. Compact Studio toolkit: Clarify, 3 versions, Notes
+            StudioToolkitRow(
+                hasDraft = state.draft.isNotBlank(),
+                isOptimizing = state.isOptimizing,
+                isLoadingClarify = state.isLoadingClarify,
+                isLoadingVariants = state.isLoadingVariants,
+                highlightClarify = state.showClarifyHint && state.resultText.isEmpty(),
+                attachedNotesCount = state.attachedMemoryIds.size,
+                onRequestClarify = onRequestClarify,
+                onGenerateVariants = onGenerateVariants,
+                onOpenQuickNotes = { showQuickNotes = true }
+            )
+
+            // 2c. Contextual Clarify nudge when the draft is short or underspecified
+            AnimatedVisibility(
+                visible = state.showClarifyHint &&
+                    !clarifyNudgeDismissed &&
+                    !state.isOptimizing &&
+                    !state.isLoadingClarify &&
+                    state.resultText.isEmpty() &&
+                    state.clarifyingQuestions.isEmpty(),
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically()
+            ) {
+                NoticeBanner(
+                    icon = Icons.AutoMirrored.Outlined.HelpOutline,
+                    tint = ext.accentFg,
+                    background = ext.accentSoft,
+                    text = stringResource(R.string.studio_clarify_nudge_text),
+                    actionLabel = stringResource(R.string.action_clarify),
+                    onAction = onRequestClarify,
+                    actionTag = "clarify_nudge_action",
+                    onDismiss = { clarifyNudgeDismissed = true }
+                )
             }
 
             if (optionsSummary.isNotEmpty()) {
@@ -738,8 +792,25 @@ fun StudioScreen(
             onSelectProfile = onSelectProfile,
             onSelectOutputLanguage = onSelectOutputLanguage,
             onToggleMemory = onToggleMemory,
+            onManageNotes = {
+                showOptions = false
+                showQuickNotes = true
+            },
             onReset = onResetOptions,
             onDismiss = { showOptions = false }
+        )
+    }
+
+    if (showQuickNotes) {
+        StudioQuickNotesSheet(
+            projects = memoryProjects,
+            attachableMemories = attachableMemories,
+            privateMemoryCount = privateMemoryCount,
+            attachedMemoryIds = state.attachedMemoryIds,
+            onToggleMemory = onToggleMemory,
+            onQuickAddAndAttach = onQuickAddAndAttachMemory,
+            onOpenFullMemory = onOpenMemory,
+            onDismiss = { showQuickNotes = false }
         )
     }
 
@@ -750,8 +821,6 @@ fun StudioScreen(
                 showMoreActions = false
                 action()
             },
-            onRequestClarify = onRequestClarify,
-            onGenerateVariants = onGenerateVariants,
             onOptimize = onOptimize,
             onRunWorkflow = onRunWorkflow,
             onDismiss = { showMoreActions = false }
@@ -837,9 +906,134 @@ private fun NoticeBanner(
             }
             if (onDismiss != null) {
                 IconButton(onClick = onDismiss) {
-                    Icon(Icons.Outlined.Clear, contentDescription = "Dismiss", modifier = Modifier.size(18.dp))
+                    Icon(
+                        Icons.Outlined.Clear,
+                        contentDescription = stringResource(R.string.cd_dismiss_nudge),
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun StudioToolkitRow(
+    hasDraft: Boolean,
+    isOptimizing: Boolean,
+    isLoadingClarify: Boolean,
+    isLoadingVariants: Boolean,
+    highlightClarify: Boolean,
+    attachedNotesCount: Int,
+    onRequestClarify: () -> Unit,
+    onGenerateVariants: () -> Unit,
+    onOpenQuickNotes: () -> Unit
+) {
+    val notesLabel = if (attachedNotesCount > 0) {
+        stringResource(R.string.studio_toolkit_notes_count, attachedNotesCount)
+    } else {
+        stringResource(R.string.studio_toolkit_notes)
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        StudioToolkitAction(
+            icon = Icons.AutoMirrored.Outlined.HelpOutline,
+            label = stringResource(R.string.action_clarify),
+            highlighted = highlightClarify && hasDraft && !isOptimizing,
+            loading = isLoadingClarify,
+            enabled = hasDraft && !isOptimizing && !isLoadingClarify,
+            testTag = "studio_clarify_button",
+            onClick = onRequestClarify,
+            modifier = Modifier.weight(1f)
+        )
+        StudioToolkitAction(
+            icon = Icons.Outlined.Layers,
+            label = stringResource(R.string.action_variants),
+            highlighted = false,
+            loading = isLoadingVariants,
+            enabled = hasDraft && !isOptimizing && !isLoadingVariants,
+            testTag = "studio_variants_button",
+            onClick = onGenerateVariants,
+            modifier = Modifier.weight(1f)
+        )
+        StudioToolkitAction(
+            icon = Icons.Outlined.Memory,
+            label = notesLabel,
+            highlighted = attachedNotesCount > 0,
+            loading = false,
+            enabled = !isOptimizing,
+            testTag = "studio_notes_button",
+            onClick = onOpenQuickNotes,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+@Composable
+private fun StudioToolkitAction(
+    icon: ImageVector,
+    label: String,
+    highlighted: Boolean,
+    loading: Boolean,
+    enabled: Boolean,
+    testTag: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val ext = LocalExtendedColors.current
+    val containerColor = when {
+        highlighted -> ext.accentSoft
+        else -> MaterialTheme.colorScheme.surface
+    }
+    val contentColor = when {
+        !enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+        highlighted -> ext.accentFg
+        else -> MaterialTheme.colorScheme.onSurface
+    }
+    val borderColor = when {
+        highlighted -> MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+        else -> MaterialTheme.colorScheme.outlineVariant
+    }
+
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = MaterialTheme.shapes.medium,
+        color = containerColor,
+        border = BorderStroke(1.dp, borderColor),
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (loading) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    strokeWidth = 2.dp,
+                    color = contentColor
+                )
+            } else {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = contentColor,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                color = contentColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
@@ -892,6 +1086,7 @@ private fun OptimizeOptionsSheet(
     onSelectProfile: (String) -> Unit,
     onSelectOutputLanguage: (String) -> Unit,
     onToggleMemory: (String) -> Unit,
+    onManageNotes: () -> Unit,
     onReset: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -1034,7 +1229,7 @@ private fun OptimizeOptionsSheet(
 
             OptionGroup(
                 "Background notes",
-                helper = if (attachableMemories.isEmpty()) "Add notes in Settings, then Memory, to use them here."
+                helper = if (attachableMemories.isEmpty()) "Save reusable context like your role or project details."
                 else "Up to 3 notes are sent along as background. ${state.attachedMemoryIds.size} of 3 added."
             ) {
                 if (attachableMemories.isNotEmpty()) {
@@ -1048,6 +1243,14 @@ private fun OptimizeOptionsSheet(
                             )
                         }
                     }
+                }
+                TextButton(
+                    onClick = onManageNotes,
+                    modifier = Modifier.testTag("studio_options_manage_notes_button")
+                ) {
+                    Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (attachableMemories.isEmpty()) "Add a background note" else "Add or manage notes")
                 }
             }
 
@@ -1068,8 +1271,6 @@ private fun OptimizeOptionsSheet(
 private fun MoreActionsSheet(
     state: StudioUiState,
     onRun: (() -> Unit) -> Unit,
-    onRequestClarify: () -> Unit,
-    onGenerateVariants: () -> Unit,
     onOptimize: (String?) -> Unit,
     onRunWorkflow: (String) -> Unit,
     onDismiss: () -> Unit
@@ -1088,25 +1289,6 @@ private fun MoreActionsSheet(
             verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
             Text("More ways to optimize", style = MaterialTheme.typography.titleLarge)
-
-            OptionGroup("Before rewriting") {
-                ChipFlow {
-                    AssistChip(
-                        onClick = { onRun(onRequestClarify) },
-                        enabled = enabled && !state.isLoadingClarify,
-                        leadingIcon = { Icon(Icons.AutoMirrored.Outlined.HelpOutline, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                        label = { Text("Ask me questions first") },
-                        modifier = Modifier.testTag("studio_clarify_button")
-                    )
-                    AssistChip(
-                        onClick = { onRun(onGenerateVariants) },
-                        enabled = enabled && !state.isLoadingVariants,
-                        leadingIcon = { Icon(Icons.Outlined.Layers, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                        label = { Text("Show 3 versions") },
-                        modifier = Modifier.testTag("studio_variants_button")
-                    )
-                }
-            }
 
             OptionGroup("Rewrite as") {
                 ChipFlow {

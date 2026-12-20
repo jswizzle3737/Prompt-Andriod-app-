@@ -56,4 +56,17 @@
     <string name="settings_rate_review_title">Rate &amp; review</string>
     <string name="settings_rate_review_body">Leave a rating or review on Google Play.</string>
     <string name="settings_rate_review_unavailable">Couldn\'t open Google Play on this device.</string>
+    <string name="studio_toolkit_notes">Notes</string>
+    <string name="studio_toolkit_notes_count">Notes (%1$d)</string>
+    <string name="studio_clarify_nudge_text">Short or broad prompt — answer a few quick questions for a sharper rewrite.</string>
+    <string name="studio_notes_sheet_title">Background notes</string>
+    <string name="studio_notes_sheet_subtitle">Attach up to 3 notes as reusable context for your rewrite.</string>
+    <string name="studio_notes_manage_all">Manage all</string>
+    <string name="studio_notes_new_button">New note</string>
+    <string name="studio_notes_save_attach">Save &amp; attach</string>
+    <string name="studio_notes_empty_body">Save details you repeat often — like your role, audience, or tech stack — and attach up to 3 to any prompt.</string>
+    <string name="studio_notes_title_placeholder">Short title (e.g. My role &amp; audience)</string>
+    <string name="studio_notes_body_placeholder">Reusable background details…</string>
+    <string name="studio_notes_private_hint">%1$d private note(s) hidden — unlock in Manage all.</string>
+    <string name="cd_dismiss_nudge">Dismiss suggestion</string>
 </resources>

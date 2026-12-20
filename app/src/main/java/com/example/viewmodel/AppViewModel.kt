@@ -994,6 +994,55 @@ class AppViewModel(
         }
     }
 
+    /**
+     * Creates an attachable background note directly from Studio (auto-creating a "General"
+     * project if none exist yet) and attaches it to the active prompt when under the 3-note cap.
+     */
+    fun quickAddAndAttachMemory(
+        projectId: String?,
+        title: String,
+        text: String,
+        onSuccess: () -> Unit,
+        onError: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            val resolvedProjectId = projectId?.takeIf { id -> projects.value.any { it.id == id } }
+                ?: projects.value.firstOrNull()?.id
+                ?: run {
+                    val created = repository.createMemoryProject("General")
+                    created.getOrNull()?.id ?: run {
+                        onError(created.exceptionOrNull()?.message ?: "Could not create project")
+                        return@launch
+                    }
+                }
+
+            repository.addMemoryEntry(
+                projectId = resolvedProjectId,
+                title = title,
+                text = text,
+                type = "Note",
+                isPrivate = false
+            ).onSuccess { entry ->
+                var attachedNow = false
+                _studio.update { st ->
+                    if (st.attachedMemoryIds.size < 3) {
+                        attachedNow = true
+                        st.copy(attachedMemoryIds = st.attachedMemoryIds + entry.id)
+                    } else {
+                        st
+                    }
+                }
+                showToast(
+                    if (attachedNow) "Note saved and attached"
+                    else "Note saved (3 notes already attached)"
+                )
+                onSuccess()
+            }.onFailure { err ->
+                onError(err.message ?: "Could not save note")
+            }
+        }
+    }
+
     fun toggleMemoryPrivacy(entryId: String) {
         viewModelScope.launch {
             repository.toggleMemoryPrivacy(entryId)

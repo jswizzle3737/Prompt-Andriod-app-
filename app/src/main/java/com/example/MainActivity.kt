@@ -417,11 +417,14 @@ private fun PromptOptimizerShell(
                     ) {
                         composable<StudioRoute> {
                             val attachable = remember(allMemories) { allMemories.filter { !it.isPrivate && !it.isArchived } }
+                            val privateCount = remember(allMemories) { allMemories.count { it.isPrivate && !it.isArchived } }
                             StudioScreen(
                                 state = studioState,
                                 settings = settings,
                                 frameworks = frameworks,
+                                memoryProjects = projects,
                                 attachableMemories = attachable,
+                                privateMemoryCount = privateCount,
                                 smartShareBanner = smartShareBanner,
                                 onDraftChange = viewModel::updateDraft,
                                 onRedactSecrets = viewModel::redactDraftSecrets,
@@ -438,6 +441,8 @@ private fun PromptOptimizerShell(
                                 onRevertResult = viewModel::revertToOriginalDraft,
                                 onSelectVersion = viewModel::selectVersion,
                                 onToggleMemory = viewModel::toggleAttachedMemory,
+                                onQuickAddAndAttachMemory = viewModel::quickAddAndAttachMemory,
+                                onOpenMemory = { navController.navigate(MemoryRoute) { launchSingleTop = true } },
                                 onOptimize = { quickAction -> viewModel.runOptimize(quickAction) },
                                 onCancelStream = viewModel::cancelStudioStream,
                                 onOfflineFallback = viewModel::runOfflineFallback,
