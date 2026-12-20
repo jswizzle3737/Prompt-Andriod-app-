@@ -83,7 +83,7 @@ class QuickLibrarySheetActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         val prefillEntryId = intent?.getStringExtra(EXTRA_PREFILL_ENTRY_ID)?.trim().orEmpty()
-        val repository = PromptRepository(applicationContext)
+        val repository = PromptRepository.getInstance(applicationContext)
 
         setContent {
             var settings by remember { mutableStateOf(AppSettings()) }

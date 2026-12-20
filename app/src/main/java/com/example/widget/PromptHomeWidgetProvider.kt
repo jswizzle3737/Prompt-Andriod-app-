@@ -11,6 +11,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.PersistableBundle
+import android.util.Log
 import android.view.View
 import android.widget.RemoteViews
 import android.widget.Toast
@@ -49,6 +50,8 @@ class PromptHomeWidgetProvider : AppWidgetProvider() {
                     val views = buildRemoteViews(appContext, widgetId, pinned)
                     appWidgetManager.updateAppWidget(widgetId, views)
                 }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to update home widget", e)
             } finally {
                 pendingResult.finish()
             }
@@ -64,7 +67,7 @@ class PromptHomeWidgetProvider : AppWidgetProvider() {
             val appContext = context.applicationContext
             CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
                 try {
-                    val repo = PromptRepository(appContext)
+                    val repo = PromptRepository.getInstance(appContext)
                     val entry = repo.getLibraryById(entryId) ?: return@launch
                     val isSensitive = SecretsGuard.hasCredentials(entry.text)
                     withContext(Dispatchers.Main) {
@@ -82,6 +85,8 @@ class PromptHomeWidgetProvider : AppWidgetProvider() {
                             Toast.LENGTH_SHORT
                         ).show()
                     }
+                } catch (e: Exception) {
+                    Log.e(TAG, "Failed to copy pinned prompt from widget", e)
                 } finally {
                     pendingResult.finish()
                 }
@@ -90,7 +95,7 @@ class PromptHomeWidgetProvider : AppWidgetProvider() {
     }
 
     private suspend fun loadPinnedPrompts(context: Context): List<LibraryEntry> {
-        val repo = PromptRepository(context)
+        val repo = PromptRepository.getInstance(context)
         val all = repo.library.first()
         if (all.isEmpty()) return emptyList()
         val favorites = all.filter { entry ->
@@ -225,6 +230,7 @@ class PromptHomeWidgetProvider : AppWidgetProvider() {
     )
 
     companion object {
+        private const val TAG = "PromptHomeWidget"
         const val ACTION_COPY_PINNED_PROMPT = "com.example.widget.ACTION_COPY_PINNED_PROMPT"
         const val EXTRA_ENTRY_ID = "extra_entry_id"
 

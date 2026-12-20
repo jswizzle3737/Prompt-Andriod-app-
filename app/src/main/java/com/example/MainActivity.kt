@@ -187,7 +187,7 @@ private fun PromptOptimizerShell(
                 val app = checkNotNull(this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY])
                 val savedState = createSavedStateHandle()
                 AppViewModel(
-                    repository = PromptRepository(app.applicationContext),
+                    repository = PromptRepository.getInstance(app.applicationContext),
                     savedStateHandle = savedState
                 )
             }

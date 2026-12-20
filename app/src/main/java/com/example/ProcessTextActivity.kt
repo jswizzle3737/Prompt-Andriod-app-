@@ -55,12 +55,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -69,25 +65,19 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.data.PromptRepository
-import com.example.domain.EmailEngine
-import com.example.domain.EmailTask
-import com.example.domain.OptimizationRequest
 import com.example.domain.PromptEngine
-import com.example.domain.SecretsGuard
-import com.example.domain.SmartShareDetector
-import com.example.model.AppSettings
 import com.example.model.EngineType
-import com.example.model.PromptFramework
-import com.example.model.ProviderApiKeys
-import com.example.network.AiProviderClient
-import com.example.network.StreamEvent
 import com.example.ui.components.copyToClipboard
 import com.example.ui.theme.LocalExtendedColors
 import com.example.ui.theme.PromptOptimizerTheme
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
+import com.example.viewmodel.ProcessTextUiState
+import com.example.viewmodel.ProcessTextViewModel
 
 /**
  * Translucent in-place text-selection toolbar Activity (`ACTION_PROCESS_TEXT`).
@@ -108,29 +98,29 @@ class ProcessTextActivity : ComponentActivity() {
             return
         }
 
-        val repository = PromptRepository(applicationContext)
-        val providerClient = AiProviderClient()
-
         setContent {
-            var settings by remember { mutableStateOf(AppSettings()) }
-            var frameworks by remember { mutableStateOf(PromptEngine.DEFAULT_FRAMEWORKS) }
-            var apiKeys by remember { mutableStateOf(ProviderApiKeys()) }
+            val viewModel: ProcessTextViewModel = viewModel(
+                factory = viewModelFactory {
+                    initializer {
+                        val app = checkNotNull(this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY])
+                        ProcessTextViewModel(
+                            selectedText = selectedText,
+                            repository = PromptRepository.getInstance(app.applicationContext)
+                        )
+                    }
+                }
+            )
+            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
-            LaunchedEffect(Unit) {
-                repository.initialize()
-                settings = repository.getCurrentSettings()
-                frameworks = repository.frameworks.first()
-                apiKeys = repository.getApiKeys()
-            }
-
-            PromptOptimizerTheme(settings = settings) {
+            PromptOptimizerTheme(settings = uiState.settings) {
                 ProcessTextSheet(
-                    selectedText = selectedText,
+                    state = uiState,
                     isReadOnly = isReadOnly,
-                    settings = settings,
-                    frameworks = frameworks,
-                    apiKeys = apiKeys,
-                    providerClient = providerClient,
+                    onSetEmailMode = viewModel::setEmailMode,
+                    onSelectFramework = viewModel::selectFramework,
+                    onRunLocalInstant = viewModel::runLocalInstant,
+                    onRunTransform = viewModel::runTransform,
+                    onCancel = viewModel::cancelActive,
                     onReplaceInPlace = { replacement ->
                         val resultIntent = Intent().putExtra(Intent.EXTRA_PROCESS_TEXT, replacement)
                         setResult(Activity.RESULT_OK, resultIntent)
@@ -145,128 +135,29 @@ class ProcessTextActivity : ComponentActivity() {
 
 @Composable
 private fun ProcessTextSheet(
-    selectedText: String,
+    state: ProcessTextUiState,
     isReadOnly: Boolean,
-    settings: AppSettings,
-    frameworks: List<PromptFramework>,
-    apiKeys: ProviderApiKeys,
-    providerClient: AiProviderClient,
+    onSetEmailMode: (Boolean) -> Unit,
+    onSelectFramework: (String) -> Unit,
+    onRunLocalInstant: (String?) -> Unit,
+    onRunTransform: (String?) -> Unit,
+    onCancel: () -> Unit,
     onReplaceInPlace: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     val view = LocalView.current
-    val scope = rememberCoroutineScope()
     val ext = LocalExtendedColors.current
-    val activeEngine = remember(settings.engineId) { EngineType.fromId(settings.engineId) }
-
-    var isEmailMode by remember { mutableStateOf(settings.emailEnabled && SmartShareDetector.looksLikeEmail(selectedText)) }
-    var selectedFrameworkId by remember { mutableStateOf("auto") }
-    var outputText by remember { mutableStateOf("") }
-    var isRunning by remember { mutableStateOf(false) }
-    var errorMsg by remember { mutableStateOf<String?>(null) }
-    var activeJob by remember { mutableStateOf<Job?>(null) }
-    val hasSensitive = remember(selectedText) { SecretsGuard.detectSecrets(selectedText).isNotEmpty() }
-
-    fun runLocalInstant(actionId: String? = null) {
-        activeJob?.cancel()
-        errorMsg = null
-        outputText = if (isEmailMode) {
-            val task = when (actionId) {
-                "summary" -> EmailTask.SUMMARY
-                "shorter" -> EmailTask.SHORTER
-                "formal" -> EmailTask.FORMAL
-                "friendly" -> EmailTask.FRIENDLY
-                else -> EmailTask.REPLY
-            }
-            EmailEngine.generateOfflineEmail(
-                task = task,
-                incomingEmail = selectedText,
-                notes = "",
-                currentDraft = selectedText,
-                stylePreset = EmailEngine.DEFAULT_STYLE_PRESETS.first()
-            )
-        } else {
-            PromptEngine.generateOfflineOptimization(
-                request = OptimizationRequest(
-                    draft = selectedText,
-                    frameworkId = selectedFrameworkId,
-                    quickActionId = actionId
-                ),
-                frameworks = frameworks
-            ).first
-        }
-    }
-
-    fun runTransform(actionId: String? = null) {
-        val engine = EngineType.fromId(settings.engineId)
-        if (engine == EngineType.OFFLINE) {
-            runLocalInstant(actionId)
-            return
-        }
-        activeJob?.cancel()
-        errorMsg = null
-        outputText = ""
-        isRunning = true
-
-        val (sysPrompt, userMsg) = if (isEmailMode) {
-            val task = when (actionId) {
-                "summary" -> EmailTask.SUMMARY
-                "shorter" -> EmailTask.SHORTER
-                "formal" -> EmailTask.FORMAL
-                "friendly" -> EmailTask.FRIENDLY
-                else -> EmailTask.REPLY
-            }
-            val payload = EmailEngine.buildProviderTask(
-                task = task,
-                incomingEmail = selectedText,
-                notes = "",
-                currentDraft = selectedText,
-                stylePreset = EmailEngine.DEFAULT_STYLE_PRESETS.first()
-            )
-            payload.systemPrompt to payload.userMessage
-        } else {
-            val built = PromptEngine.buildProviderPrompts(
-                request = OptimizationRequest(
-                    draft = selectedText,
-                    frameworkId = selectedFrameworkId,
-                    quickActionId = actionId
-                ),
-                frameworks = frameworks
-            )
-            built.first to built.second
-        }
-
-        activeJob = scope.launch {
-            providerClient.generateStream(
-                engine = engine,
-                settings = settings.provider,
-                apiKeys = apiKeys,
-                systemPrompt = sysPrompt,
-                userMessage = userMsg,
-                maskPii = settings.maskPiiBeforeSending
-            ).collect { event ->
-                when (event) {
-                    is StreamEvent.Chunk -> outputText = event.accumulated
-                    is StreamEvent.Completed -> {
-                        outputText = event.finalText
-                        isRunning = false
-                    }
-                    is StreamEvent.Error -> {
-                        isRunning = false
-                        errorMsg = event.message
-                    }
-                }
-            }
-        }
-    }
-
-    // Auto-run instant offline preview immediately on launch so result is ready in < 1s
-    LaunchedEffect(selectedText, frameworks) {
-        if (outputText.isEmpty() && !isRunning) {
-            runLocalInstant(null)
-        }
-    }
+    val activeEngine = remember(state.settings.engineId) { EngineType.fromId(state.settings.engineId) }
+    val selectedText = state.selectedText
+    val settings = state.settings
+    val frameworks = state.frameworks
+    val isEmailMode = state.isEmailMode
+    val selectedFrameworkId = state.selectedFrameworkId
+    val outputText = state.outputText
+    val isRunning = state.isRunning
+    val errorMsg = state.errorMsg
+    val hasSensitive = state.hasSensitive
 
     Box(
         modifier = Modifier
@@ -360,12 +251,12 @@ private fun ProcessTextSheet(
                 if (settings.emailEnabled) SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                     SegmentedButton(
                         selected = !isEmailMode,
-                        onClick = { isEmailMode = false; runLocalInstant(null) },
+                        onClick = { onSetEmailMode(false) },
                         shape = SegmentedButtonDefaults.itemShape(0, 2)
                     ) { Text("Optimize Prompt") }
                     SegmentedButton(
                         selected = isEmailMode,
-                        onClick = { isEmailMode = true; runLocalInstant("reply") },
+                        onClick = { onSetEmailMode(true) },
                         shape = SegmentedButtonDefaults.itemShape(1, 2)
                     ) { Text("Email Reply") }
                 }
@@ -379,11 +270,11 @@ private fun ProcessTextSheet(
                 ) {
                     if (isEmailMode) {
                         listOf("reply" to "Draft Reply", "summary" to "Summarize", "shorter" to "Shorten", "formal" to "Formal", "friendly" to "Friendly").forEach { (id, label) ->
-                            AssistChip(onClick = { runTransform(id) }, label = { Text(label) })
+                            AssistChip(onClick = { onRunTransform(id) }, label = { Text(label) })
                         }
                     } else {
                         PromptEngine.QUICK_ACTIONS.take(7).forEach { action ->
-                            AssistChip(onClick = { runTransform(action.id) }, label = { Text(action.label) })
+                            AssistChip(onClick = { onRunTransform(action.id) }, label = { Text(action.label) })
                         }
                     }
                 }
@@ -397,13 +288,13 @@ private fun ProcessTextSheet(
                     ) {
                         FilterChip(
                             selected = selectedFrameworkId == "auto",
-                            onClick = { selectedFrameworkId = "auto"; runTransform(null) },
+                            onClick = { onSelectFramework("auto") },
                             label = { Text("⚡ Auto") }
                         )
                         frameworks.take(7).forEach { fw ->
                             FilterChip(
                                 selected = selectedFrameworkId == fw.id,
-                                onClick = { selectedFrameworkId = fw.id; runTransform(null) },
+                                onClick = { onSelectFramework(fw.id) },
                                 label = { Text("${fw.emoji} ${fw.name}") }
                             )
                         }
@@ -456,7 +347,7 @@ private fun ProcessTextSheet(
                         )
                         Spacer(Modifier.width(8.dp))
                         OutlinedButton(
-                            onClick = { runLocalInstant(null) },
+                            onClick = { onRunLocalInstant(null) },
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                         ) { Text("Offline Fallback") }
                     }
@@ -469,7 +360,7 @@ private fun ProcessTextSheet(
                 ) {
                     if (activeEngine != EngineType.OFFLINE && !isRunning) {
                         TextButton(
-                            onClick = { runTransform(if (isEmailMode) "reply" else null) },
+                            onClick = { onRunTransform(if (isEmailMode) "reply" else null) },
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                             modifier = Modifier.testTag("process_text_live_button")
                         ) {
@@ -506,10 +397,7 @@ private fun ProcessTextSheet(
                 ) {
                     if (isRunning) {
                         OutlinedButton(
-                            onClick = {
-                                activeJob?.cancel()
-                                isRunning = false
-                            },
+                            onClick = onCancel,
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("process_text_cancel_button")

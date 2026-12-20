@@ -42,9 +42,9 @@ class SecureKeyVault(private val context: Context) {
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val vaultFile: File get() = File(context.filesDir, "keystore_api_vault.bin")
-    private val vaultMutex = Mutex()
 
     companion object {
+        private val vaultMutex = Mutex()
         private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
         private const val KEY_ALIAS = "prompt_optimizer_api_vault_v1"
         private const val AES_GCM_MODE = "AES/GCM/NoPadding"
@@ -88,11 +88,14 @@ class SecureKeyVault(private val context: Context) {
         System.arraycopy(iv, 0, payload, 1, iv.size)
         System.arraycopy(cipherBytes, 0, payload, 1 + iv.size, cipherBytes.size)
 
-        val tmp = File(context.filesDir, "keystore_api_vault.bin.tmp")
-        tmp.writeBytes(payload)
-        if (!tmp.renameTo(vaultFile)) {
-            vaultFile.writeBytes(payload)
-            tmp.delete()
+        val tmp = File.createTempFile("keystore_api_vault_", ".tmp", context.filesDir)
+        try {
+            tmp.writeBytes(payload)
+            if (!tmp.renameTo(vaultFile)) {
+                vaultFile.writeBytes(payload)
+            }
+        } finally {
+            if (tmp.exists()) tmp.delete()
         }
         }
     }

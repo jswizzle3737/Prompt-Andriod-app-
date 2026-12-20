@@ -123,10 +123,10 @@ data class EmailStudioUiState(
 
 class AppViewModel(
     private val repository: PromptRepository,
-    private val savedStateHandle: SavedStateHandle
+    private val savedStateHandle: SavedStateHandle,
+    private val providerClient: AiProviderClient = AiProviderClient()
 ) : ViewModel() {
 
-    private val providerClient = AiProviderClient()
     private val json = Json { ignoreUnknownKeys = true }
 
     val settings: StateFlow<AppSettings> = repository.settingsFlow
@@ -219,48 +219,62 @@ class AppViewModel(
     val pendingInAppReview: StateFlow<Boolean> = _pendingInAppReview.asStateFlow()
 
     private var studioStreamJob: Job? = null
+    private var clarifyJob: Job? = null
+    private var variantsJob: Job? = null
     private var emailStreamJob: Job? = null
     private var studioDraftSaveJob: Job? = null
     private var emailDraftSaveJob: Job? = null
     private var templateVarsSaveJob: Job? = null
+
+    private var userModifiedFramework = false
+    private var userModifiedMode = false
+    private var userModifiedIntensity = false
+    private var userModifiedTargetProfile = false
+    private var userModifiedProfile = false
+    private var userModifiedLanguage = false
 
     init {
         viewModelScope.launch {
             repository.initialize()
             val saved = repository.getCurrentSettings()
 
-            val restoredStudio = _studio.value.draft.ifBlank { repository.loadDraft(KEY_STUDIO_DRAFT) }
-            val restoredIncoming = _email.value.incomingEmail.ifBlank { repository.loadDraft(KEY_EMAIL_INCOMING) }
-            val restoredNotes = _email.value.notes.ifBlank { repository.loadDraft(KEY_EMAIL_NOTES) }
-            val restoredEmailOut = _email.value.draftOutput.ifBlank { repository.loadDraft(KEY_EMAIL_OUTPUT) }
+            val persistedStudio = repository.loadDraft(KEY_STUDIO_DRAFT)
+            val persistedIncoming = repository.loadDraft(KEY_EMAIL_INCOMING)
+            val persistedNotes = repository.loadDraft(KEY_EMAIL_NOTES)
+            val persistedEmailOut = repository.loadDraft(KEY_EMAIL_OUTPUT)
 
             val rawVars = savedStateHandle.get<String>(KEY_TEMPLATE_VARS)
                 ?.ifBlank { null }
                 ?: repository.loadDraft(KEY_TEMPLATE_VARS)
-            if (rawVars.isNotBlank()) {
+            if (rawVars.isNotBlank() && _templateVarDrafts.value.isEmpty()) {
                 val _ = runCatching {
                     _templateVarDrafts.value = json.decodeFromString<Map<String, Map<String, String>>>(rawVars)
                 }
             }
 
             _studio.update {
+                val finalDraft = it.draft.ifBlank { persistedStudio }
                 it.copy(
-                    draft = restoredStudio,
-                    detectedSecrets = SecretsGuard.detectSecrets(restoredStudio),
-                    selectedFrameworkId = saved.defaultFrameworkId,
-                    selectedModeId = saved.modeId,
-                    selectedIntensity = OptimizationIntensity.fromId(saved.intensityId),
-                    selectedTargetProfileId = saved.targetProfileId,
-                    selectedProfileId = saved.activeProfileId,
-                    outputLanguage = saved.outputLanguage
+                    draft = finalDraft,
+                    detectedSecrets = SecretsGuard.detectSecrets(finalDraft),
+                    showClarifyHint = PromptCoachingEngine.shouldSuggestClarify(finalDraft),
+                    selectedFrameworkId = if (userModifiedFramework) it.selectedFrameworkId else saved.defaultFrameworkId,
+                    selectedModeId = if (userModifiedMode) it.selectedModeId else saved.modeId,
+                    selectedIntensity = if (userModifiedIntensity) it.selectedIntensity else OptimizationIntensity.fromId(saved.intensityId),
+                    selectedTargetProfileId = if (userModifiedTargetProfile) it.selectedTargetProfileId else saved.targetProfileId,
+                    selectedProfileId = if (userModifiedProfile) it.selectedProfileId else saved.activeProfileId,
+                    outputLanguage = if (userModifiedLanguage) it.outputLanguage else saved.outputLanguage
                 )
             }
             _email.update {
+                val finalIncoming = it.incomingEmail.ifBlank { persistedIncoming }
+                val finalNotes = it.notes.ifBlank { persistedNotes }
+                val finalEmailOut = it.draftOutput.ifBlank { persistedEmailOut }
                 it.copy(
-                    incomingEmail = restoredIncoming,
-                    notes = restoredNotes,
-                    draftOutput = restoredEmailOut,
-                    advisoryHints = EmailEngine.checkEmail(restoredIncoming, restoredEmailOut, restoredNotes)
+                    incomingEmail = finalIncoming,
+                    notes = finalNotes,
+                    draftOutput = finalEmailOut,
+                    advisoryHints = EmailEngine.checkEmail(finalIncoming, finalEmailOut, finalNotes)
                 )
             }
         }
@@ -298,24 +312,27 @@ class AppViewModel(
     fun handleIncomingShare(text: String, subject: String = "") {
         val cleaned = text.trim()
         if (cleaned.isEmpty()) return
-        // Email is opt-in (Settings → Features); while it's off every share lands in Optimize.
-        val looksEmail = settings.value.emailEnabled && SmartShareDetector.looksLikeEmail(cleaned, subject)
-        _smartShareBanner.value = SmartShareBanner(
-            text = cleaned,
-            subject = subject.trim(),
-            detectedAsEmail = looksEmail
-        )
-        if (looksEmail) {
-            val formatted = if (subject.isNotBlank() && !cleaned.startsWith("Subject:", ignoreCase = true)) {
-                "Subject: ${subject.trim()}\n\n$cleaned"
-            } else cleaned
-            updateEmailIncoming(formatted)
-            _pendingNavRoute.value = ROUTE_EMAIL
-            showToast("Email detected, opened in Email")
-        } else {
-            updateDraft(cleaned)
-            _pendingNavRoute.value = ROUTE_STUDIO
-            showToast("Shared text added to Optimize")
+        viewModelScope.launch {
+            // Read persisted settings so cold starts honor opt-in Email routing before StateFlow warms up.
+            val currentSettings = repository.getCurrentSettings()
+            val looksEmail = currentSettings.emailEnabled && SmartShareDetector.looksLikeEmail(cleaned, subject)
+            _smartShareBanner.value = SmartShareBanner(
+                text = cleaned,
+                subject = subject.trim(),
+                detectedAsEmail = looksEmail
+            )
+            if (looksEmail) {
+                val formatted = if (subject.isNotBlank() && !cleaned.startsWith("Subject:", ignoreCase = true)) {
+                    "Subject: ${subject.trim()}\n\n$cleaned"
+                } else cleaned
+                updateEmailIncoming(formatted)
+                _pendingNavRoute.value = ROUTE_EMAIL
+                showToast("Email detected, opened in Email")
+            } else {
+                updateDraft(cleaned)
+                _pendingNavRoute.value = ROUTE_STUDIO
+                showToast("Shared text added to Optimize")
+            }
         }
     }
 
@@ -413,7 +430,13 @@ class AppViewModel(
 
     /** Clears the draft and result; [undoClearStudio] restores them until the next clear. */
     fun clearStudio() {
+        studioDraftSaveJob?.cancel()
+        studioDraftSaveJob = null
         cancelStudioStream()
+        clarifyJob?.cancel()
+        clarifyJob = null
+        variantsJob?.cancel()
+        variantsJob = null
         val current = _studio.value
         if (current.draft.isNotEmpty() || current.resultText.isNotEmpty()) clearedStudioSnapshot = current
         savedStateHandle[KEY_STUDIO_DRAFT] = ""
@@ -438,7 +461,12 @@ class AppViewModel(
                 canFallbackOffline = false,
                 pendingFallbackQuickActionId = null,
                 statusNotice = null,
-                errorMessage = null
+                errorMessage = null,
+                showClarifyHint = false,
+                clarifyingQuestions = emptyList(),
+                isLoadingClarify = false,
+                variants = emptyList(),
+                isLoadingVariants = false
             )
         }
     }
@@ -446,9 +474,21 @@ class AppViewModel(
     fun undoClearStudio() {
         val snapshot = clearedStudioSnapshot ?: return
         clearedStudioSnapshot = null
+        studioDraftSaveJob?.cancel()
+        studioDraftSaveJob = null
+        cancelStudioStream()
+        clarifyJob?.cancel()
+        clarifyJob = null
+        variantsJob?.cancel()
+        variantsJob = null
         savedStateHandle[KEY_STUDIO_DRAFT] = snapshot.draft
         viewModelScope.launch { repository.saveDraft(KEY_STUDIO_DRAFT, snapshot.draft) }
-        _studio.value = snapshot.copy(isOptimizing = false, isStreaming = false)
+        _studio.value = snapshot.copy(
+            isOptimizing = false,
+            isStreaming = false,
+            isLoadingClarify = false,
+            isLoadingVariants = false
+        )
     }
 
     // Options chosen on the Optimize screen are remembered as the defaults for next time.
@@ -457,37 +497,49 @@ class AppViewModel(
     }
 
     fun selectFramework(id: String) {
+        userModifiedFramework = true
         _studio.update { it.copy(selectedFrameworkId = id) }
         rememberOption { it.copy(defaultFrameworkId = id) }
     }
 
     fun selectMode(id: String) {
+        userModifiedMode = true
         _studio.update { it.copy(selectedModeId = id) }
         rememberOption { it.copy(modeId = id) }
     }
 
     fun selectIntensity(intensity: OptimizationIntensity) {
+        userModifiedIntensity = true
         _studio.update { it.copy(selectedIntensity = intensity) }
         rememberOption { it.copy(intensityId = intensity.id) }
     }
 
     fun selectTargetProfile(id: String) {
+        userModifiedTargetProfile = true
         _studio.update { it.copy(selectedTargetProfileId = id) }
         rememberOption { it.copy(targetProfileId = id) }
     }
 
     fun selectProfile(id: String) {
+        userModifiedProfile = true
         _studio.update { it.copy(selectedProfileId = id) }
         rememberOption { it.copy(activeProfileId = id) }
     }
 
     fun selectOutputLanguage(language: String) {
+        userModifiedLanguage = true
         _studio.update { it.copy(outputLanguage = language) }
         rememberOption { it.copy(outputLanguage = language) }
     }
 
     /** Puts every option back to its default, here and in the saved defaults. */
     fun resetOptimizeOptions() {
+        userModifiedFramework = true
+        userModifiedMode = true
+        userModifiedIntensity = true
+        userModifiedTargetProfile = true
+        userModifiedProfile = true
+        userModifiedLanguage = true
         _studio.update {
             it.copy(
                 selectedFrameworkId = "auto",
@@ -837,27 +889,30 @@ class AppViewModel(
 
     fun runWorkflow(workflowId: String) {
         val workflow = PromptEngine.DEFAULT_WORKFLOWS.find { it.id == workflowId } ?: return
-        val initial = _studio.value.draft.trim()
+        val state = _studio.value
+        val initial = state.draft.trim()
         if (initial.isEmpty()) {
             _studio.update { it.copy(errorMessage = "Enter a draft prompt to run a workflow.") }
             return
         }
+        val attached = memories.value.filter { it.id in state.attachedMemoryIds && !it.isPrivate }.take(3)
         cancelStudioStream()
-        viewModelScope.launch {
-            _studio.update { it.copy(isOptimizing = true, errorMessage = null, canFallbackOffline = false) }
+        studioStreamJob = viewModelScope.launch {
+            _studio.update { it.copy(isOptimizing = true, isStreaming = false, errorMessage = null, canFallbackOffline = false) }
             val (currentText, lastFw) = withContext(Dispatchers.Default) {
                 var text = initial
                 var fw = frameworks.value.first()
-                for (step in workflow.steps) {
+                for ((stepIndex, step) in workflow.steps.withIndex()) {
                     val req = OptimizationRequest(
                         draft = text,
-                        frameworkId = _studio.value.selectedFrameworkId,
-                        modeId = _studio.value.selectedModeId,
-                        intensity = _studio.value.selectedIntensity,
-                        targetProfileId = _studio.value.selectedTargetProfileId,
-                        profileId = _studio.value.selectedProfileId,
+                        frameworkId = state.selectedFrameworkId,
+                        modeId = state.selectedModeId,
+                        intensity = state.selectedIntensity,
+                        targetProfileId = state.selectedTargetProfileId,
+                        profileId = state.selectedProfileId,
                         quickActionId = step,
-                        outputLanguage = _studio.value.outputLanguage
+                        outputLanguage = state.outputLanguage,
+                        attachedMemories = if (stepIndex == 0) attached else emptyList()
                     )
                     val pair = PromptEngine.generateOfflineOptimization(req, frameworks.value)
                     text = pair.first
@@ -1009,7 +1064,7 @@ class AppViewModel(
             val resolvedProjectId = projectId?.takeIf { id -> projects.value.any { it.id == id } }
                 ?: projects.value.firstOrNull()?.id
                 ?: run {
-                    val created = repository.createMemoryProject("General")
+                    val created = repository.getOrCreateDefaultProject("General")
                     created.getOrNull()?.id ?: run {
                         onError(created.exceptionOrNull()?.message ?: "Could not create project")
                         return@launch
@@ -1272,6 +1327,8 @@ class AppViewModel(
     }
 
     fun clearEmailWorkspace() {
+        emailDraftSaveJob?.cancel()
+        emailDraftSaveJob = null
         cancelEmailStream()
         savedStateHandle[KEY_EMAIL_INCOMING] = ""
         savedStateHandle[KEY_EMAIL_NOTES] = ""
@@ -1358,7 +1415,10 @@ class AppViewModel(
     }
 
     fun openRouteFromShortcut(route: String) {
-        _pendingNavRoute.value = if (route == ROUTE_EMAIL && !settings.value.emailEnabled) ROUTE_STUDIO else route
+        viewModelScope.launch {
+            val currentSettings = repository.getCurrentSettings()
+            _pendingNavRoute.value = if (route == ROUTE_EMAIL && !currentSettings.emailEnabled) ROUTE_STUDIO else route
+        }
     }
 
     fun appendDictatedStudioDraft(spoken: String) {
@@ -1386,7 +1446,8 @@ class AppViewModel(
         val currentSettings = settings.value
         val engine = EngineType.fromId(currentSettings.engineId)
 
-        viewModelScope.launch {
+        clarifyJob?.cancel()
+        clarifyJob = viewModelScope.launch {
             _studio.update { it.copy(isLoadingClarify = true, errorMessage = null) }
             try {
                 var liveQuestions: List<ClarifyingQuestion> = emptyList()
@@ -1495,7 +1556,8 @@ class AppViewModel(
             attachedMemories = attached
         )
 
-        viewModelScope.launch {
+        variantsJob?.cancel()
+        variantsJob = viewModelScope.launch {
             _studio.update { it.copy(isLoadingVariants = true, errorMessage = null) }
             try {
                 var liveVariants: List<com.example.domain.PromptVariantDraft> = emptyList()
@@ -1584,7 +1646,8 @@ class AppViewModel(
             else -> "create"
         }
         val resolvedFw = frameworks.value.find { it.id == targetFwId } ?: frameworks.value.first()
-        viewModelScope.launch {
+        cancelStudioStream()
+        studioStreamJob = viewModelScope.launch {
             finalizeStudioResult(
                 originalDraft = orig,
                 outputText = variant.text,
@@ -1625,7 +1688,7 @@ class AppViewModel(
 
     fun importStarterPack(pack: StarterPromptPack) {
         viewModelScope.launch {
-            val existingTitles = library.value.map { it.title.lowercase() }.toSet()
+            val existingTitles = repository.getAllLibraryTitlesLowercase()
             var added = 0
             pack.templates.forEach { tpl ->
                 if (tpl.title.lowercase() !in existingTitles) {
@@ -1647,9 +1710,16 @@ class AppViewModel(
     fun saveProviderAndKeys(provider: ProviderSettings, keys: ProviderApiKeys) {
         _connectionTestStatus.value = null
         viewModelScope.launch {
-            repository.updateSettings { it.copy(provider = provider) }
-            repository.saveApiKeys(keys)
-            showToast("Saved. Keys are encrypted on this phone.")
+            try {
+                repository.updateSettings { it.copy(provider = provider) }
+                repository.saveApiKeys(keys)
+                showToast("Saved. Keys are encrypted on this phone.")
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to save provider settings or keys", e)
+                showToast("Could not save keys securely: ${e.message ?: "Keystore error"}")
+            }
         }
     }
 
@@ -1699,8 +1769,12 @@ class AppViewModel(
         rawText: String,
         strategy: BackupConflictStrategy,
         passphrase: String?
-    ): Result<ImportSummary> = runCatching {
-        repository.importBackupJson(rawText, strategy, passphrase)
+    ): Result<ImportSummary> = try {
+        Result.success(repository.importBackupJson(rawText, strategy, passphrase))
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (e: Exception) {
+        Result.failure(e)
     }
 
     private data class StudioMetrics(

@@ -49,10 +49,13 @@ import java.util.UUID
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "prompt_optimizer_prefs")
 
-class PromptRepository(private val context: Context) {
+class PromptRepository(
+    context: Context,
+    private val db: PromptDatabase = PromptDatabase.getInstance(context),
+    private val vault: SecureKeyVault = SecureKeyVault(context.applicationContext)
+) {
 
-    private val db = PromptDatabase.getInstance(context)
-    private val vault = SecureKeyVault(context)
+    private val context: Context = context.applicationContext
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val settingsKey = stringPreferencesKey("app_settings_v1")
 
@@ -342,6 +345,10 @@ class PromptRepository(private val context: Context) {
         PromptHomeWidgetProvider.requestUpdate(context)
     }
 
+    suspend fun getAllLibraryTitlesLowercase(): Set<String> = withContext(Dispatchers.IO) {
+        db.libraryDao().getAll().map { it.title.lowercase() }.toSet()
+    }
+
     // --- Project Memory CRUD ---
     suspend fun createMemoryProject(name: String): Result<MemoryProject> = withContext(Dispatchers.IO) {
         val cleaned = name.trim().take(70)
@@ -349,13 +356,33 @@ class PromptRepository(private val context: Context) {
         if (SecretsGuard.hasCredentials(cleaned)) {
             return@withContext Result.failure(IllegalArgumentException("Remove possible credentials from the project name."))
         }
-        if (db.memoryDao().getAllProjects().any { it.name.equals(cleaned, ignoreCase = true) }) {
-            return@withContext Result.failure(IllegalArgumentException("A project with that name already exists."))
+        db.withTransaction {
+            if (db.memoryDao().getAllProjects().any { it.name.equals(cleaned, ignoreCase = true) }) {
+                return@withTransaction Result.failure(IllegalArgumentException("A project with that name already exists."))
+            }
+            val project = MemoryProject(id = UUID.randomUUID().toString(), name = cleaned)
+            db.memoryDao().insertProject(project.toEntity())
+            Result.success(project)
         }
-        val project = MemoryProject(id = UUID.randomUUID().toString(), name = cleaned)
-        db.memoryDao().insertProject(project.toEntity())
-        Result.success(project)
     }
+
+    /** Atomically returns an existing project (preferring [defaultName]) or creates [defaultName]. */
+    suspend fun getOrCreateDefaultProject(defaultName: String = "General"): Result<MemoryProject> =
+        withContext(Dispatchers.IO) {
+            val cleaned = defaultName.trim().take(70)
+            if (cleaned.isEmpty()) return@withContext Result.failure(IllegalArgumentException("Project name cannot be empty."))
+            db.withTransaction {
+                val all = db.memoryDao().getAllProjects()
+                val existing = all.firstOrNull { it.name.equals(cleaned, ignoreCase = true) }
+                    ?: all.firstOrNull()
+                if (existing != null) {
+                    return@withTransaction Result.success(existing.toModel())
+                }
+                val project = MemoryProject(id = UUID.randomUUID().toString(), name = cleaned)
+                db.memoryDao().insertProject(project.toEntity())
+                Result.success(project)
+            }
+        }
 
     suspend fun deleteMemoryProject(projectId: String) = withContext(Dispatchers.IO) {
         db.memoryDao().deleteMemoriesByProject(projectId)
@@ -531,11 +558,11 @@ class PromptRepository(private val context: Context) {
         val existingStyles = db.emailStyleDao().getAll().associateBy { it.id }
         for (style in bundle.emailStyles) {
             val exists = existingStyles.containsKey(style.id)
-            if (exists && strategy == BackupConflictStrategy.SKIP) {
+            val targetId = BackupManager.resolveConflictId(style.id, exists, strategy)
+            if (targetId == null) {
                 skipped++
             } else {
-                val id = if (exists && strategy == BackupConflictStrategy.KEEP_BOTH) "${style.id}_imported" else style.id
-                db.emailStyleDao().insert(style.copy(id = id).toEntity())
+                db.emailStyleDao().insert(style.copy(id = targetId).toEntity())
                 styleCount++
             }
         }
@@ -602,4 +629,14 @@ class PromptRepository(private val context: Context) {
     private fun EmailStylePreset.toEntity() = EmailStyleEntity(
         id = id, name = name, instructions = instructions, samplesJson = json.encodeToString(samples)
     )
+
+    companion object {
+        @Volatile
+        private var instance: PromptRepository? = null
+
+        fun getInstance(context: Context): PromptRepository =
+            instance ?: synchronized(this) {
+                instance ?: PromptRepository(context.applicationContext).also { instance = it }
+            }
+    }
 }

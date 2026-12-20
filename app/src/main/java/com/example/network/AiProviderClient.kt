@@ -4,12 +4,16 @@ import com.example.domain.SecretsGuard
 import com.example.model.EngineType
 import com.example.model.ProviderApiKeys
 import com.example.model.ProviderSettings
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -234,7 +238,7 @@ class AiProviderClient {
         val maskedChanged = payload?.changed == true
         try {
             val req = buildRequest(engine, settings, apiKeys, safeSystemPrompt, safeUserMessage, stream = false)
-            buildClient(settings.timeoutSeconds, maskPii).newCall(req).execute().use { res ->
+            buildClient(settings.timeoutSeconds, maskPii).newCall(req).awaitResponse().use { res ->
                 val raw = res.body.string()
                 if (!res.isSuccessful) {
                     return@withContext ProviderResult.Error("HTTP ${res.code}: ${extractErrorMessage(raw)}")
@@ -244,6 +248,8 @@ class AiProviderClient {
                 if (text.isEmpty()) ProviderResult.Error("Provider returned empty text.")
                 else ProviderResult.Success(text, maskedChanged)
             }
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (e: Exception) {
             ProviderResult.Error(e.message ?: "Request failed.")
         }
@@ -259,7 +265,7 @@ class AiProviderClient {
         }
         try {
             val req = buildRequest(engine, settings, apiKeys, "Reply with OK only.", "Connection test.", stream = false)
-            buildClient(settings.timeoutSeconds.coerceAtMost(20), true).newCall(req).execute().use { res ->
+            buildClient(settings.timeoutSeconds.coerceAtMost(20), true).newCall(req).awaitResponse().use { res ->
                 val raw = res.body.string()
                 if (!res.isSuccessful) {
                     return@withContext ProviderResult.Error("HTTP ${res.code}: ${extractErrorMessage(raw)}")
@@ -267,9 +273,28 @@ class AiProviderClient {
                 val text = extractFullJsonText(engine, raw)
                 ProviderResult.Success(text.ifBlank { "OK" })
             }
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (e: Exception) {
             ProviderResult.Error(e.message ?: "Connection failed.")
         }
+    }
+
+    private suspend fun Call.awaitResponse(): Response = suspendCancellableCoroutine { cont ->
+        cont.invokeOnCancellation { cancel() }
+        enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                if (cont.isActive) cont.resumeWithException(e)
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                if (cont.isActive) {
+                    cont.resume(response)
+                } else {
+                    response.close()
+                }
+            }
+        })
     }
 
     internal fun resolveGatewayChatUrl(baseUrl: String): String {
