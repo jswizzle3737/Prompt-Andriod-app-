@@ -456,6 +456,25 @@ class PromptRepository(private val context: Context) {
 
     fun isEncryptedBackup(rawText: String): Boolean = BackupManager.isEncrypted(rawText, vault)
 
+    private fun contentKey(vararg parts: String): String =
+        parts.joinToString("\u0000") { it.trim().lowercase() }
+
+    /**
+     * Target id for an incoming item, or null to skip it. [matchedId] is the existing row it
+     * collides with (by id or by content): Overwrite replaces that row, Keep both adds a new one.
+     */
+    private fun resolveImportId(
+        incomingId: String,
+        matchedId: String?,
+        takenIds: Set<String>,
+        strategy: BackupConflictStrategy
+    ): String? = when {
+        matchedId == null -> if (incomingId in takenIds) "${incomingId}_${UUID.randomUUID().toString().take(6)}" else incomingId
+        strategy == BackupConflictStrategy.SKIP -> null
+        strategy == BackupConflictStrategy.OVERWRITE -> matchedId
+        else -> if (incomingId in takenIds) "${incomingId}_${UUID.randomUUID().toString().take(6)}" else incomingId
+    }
+
     suspend fun importBackupJson(
         rawText: String,
         strategy: BackupConflictStrategy,
@@ -472,22 +491,39 @@ class PromptRepository(private val context: Context) {
         var histCount = 0
         var skipped = 0
 
-        val existingLibIds = db.libraryDao().getAll().associateBy { it.id }
+        // Match by id first, then by the same title + text: Chrome extension exports carry no ids,
+        // so without the content match every re-import would duplicate the whole library.
+        val libAll = db.libraryDao().getAll()
+        val existingLibIds = libAll.associateBy { it.id }.toMutableMap()
+        val existingLibContent = libAll.associateBy { contentKey(it.title, it.text) }.toMutableMap()
         for (entry in bundle.library) {
-            val existing = existingLibIds[entry.id]
-            val targetId = BackupManager.resolveConflictId(entry.id, existing != null, strategy)
+            val existing = existingLibIds[entry.id] ?: existingLibContent[contentKey(entry.title, entry.text)]
+            val targetId = resolveImportId(entry.id, existing?.id, existingLibIds.keys, strategy)
             if (targetId == null) {
                 skipped++
             } else {
                 val entity = entry.copy(id = targetId).toEntity(rowId = if (targetId == existing?.id) existing.rowId else 0)
                 db.libraryDao().insert(entity)
+                // Re-read so a later duplicate in the same file sees the real rowId.
+                val saved = db.libraryDao().getById(targetId) ?: entity
+                existingLibIds[targetId] = saved
+                existingLibContent[contentKey(saved.title, saved.text)] = saved
                 libCount++
             }
         }
 
-        val existingProjIds = db.memoryDao().getAllProjects().map { it.id }.toSet()
+        val existingProjects = db.memoryDao().getAllProjects()
+        val existingProjIds = existingProjects.map { it.id }.toSet()
+        val projectIdsByName = existingProjects.associate { it.name.trim().lowercase() to it.id }
         val projectIdMap = HashMap<String, String>()
         for (proj in bundle.memoryProjects) {
+            // An extension memory file names its project but has no Android id: reuse a project
+            // with the same name rather than creating a second one.
+            val sameName = projectIdsByName[proj.name.trim().lowercase()]
+            if (proj.id !in existingProjIds && sameName != null) {
+                projectIdMap[proj.id] = sameName
+                continue
+            }
             val targetId = BackupManager.resolveConflictId(proj.id, proj.id in existingProjIds, strategy)
             if (targetId == null) {
                 projectIdMap[proj.id] = proj.id
@@ -499,11 +535,13 @@ class PromptRepository(private val context: Context) {
             }
         }
 
-        val existingMems = db.memoryDao().getAllMemories().associateBy { it.id }
+        val memAll = db.memoryDao().getAllMemories()
+        val existingMems = memAll.associateBy { it.id }.toMutableMap()
+        val existingMemContent = memAll.associateBy { contentKey(it.projectId, it.title, it.text) }.toMutableMap()
         for (mem in bundle.memoryEntries) {
-            val existing = existingMems[mem.id]
-            val targetId = BackupManager.resolveConflictId(mem.id, existing != null, strategy)
             val resolvedProject = projectIdMap[mem.projectId] ?: mem.projectId
+            val existing = existingMems[mem.id] ?: existingMemContent[contentKey(resolvedProject, mem.title, mem.text)]
+            val targetId = resolveImportId(mem.id, existing?.id, existingMems.keys, strategy)
             // A memory whose project exists nowhere would be saved but never shown.
             if (targetId == null || resolvedProject !in existingProjIds && resolvedProject !in projectIdMap.values) {
                 skipped++
@@ -511,6 +549,9 @@ class PromptRepository(private val context: Context) {
                 val entity = mem.copy(id = targetId, projectId = resolvedProject)
                     .toEntity(rowId = if (targetId == existing?.id) existing.rowId else 0)
                 db.memoryDao().insertMemory(entity)
+                val saved = db.memoryDao().getMemoryById(targetId) ?: entity
+                existingMems[targetId] = saved
+                existingMemContent[contentKey(saved.projectId, saved.title, saved.text)] = saved
                 memCount++
             }
         }

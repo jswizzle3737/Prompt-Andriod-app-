@@ -7,6 +7,7 @@ app/build/
 *.iml
 .idea/
 local.properties
+app/google-services.json
 
 # Ephemeral Firebase CLI logs
 *-debug.log

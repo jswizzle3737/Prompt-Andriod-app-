@@ -96,6 +96,16 @@ fun copyToClipboard(
     clipboard.setPrimaryClip(clip)
 }
 
+/**
+ * Android 13+ already shows a system clipboard confirmation after every copy, so an extra
+ * app Toast duplicates it. Only toast on older versions.
+ */
+fun showCopyConfirmation(context: Context, message: String) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+        android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
+    }
+}
+
 fun sharePlainText(context: Context, text: String, title: String = "Share prompt") {
     val intent = Intent(Intent.ACTION_SEND).apply {
         type = "text/plain"

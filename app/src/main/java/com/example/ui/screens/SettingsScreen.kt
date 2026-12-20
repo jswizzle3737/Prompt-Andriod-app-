@@ -82,12 +82,15 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.ImportSummary
 import com.example.model.AppSettings
+import com.example.ui.account.AccountSettingsSection
 import com.example.model.BackupConflictStrategy
 import com.example.model.EngineType
 import com.example.model.PromptFramework
 import com.example.model.ProviderApiKeys
 import com.example.model.ProviderSettings
+import androidx.compose.ui.tooling.preview.Preview
 import com.example.ui.theme.LocalExtendedColors
+import com.example.ui.theme.PromptOptimizerTheme
 import com.example.BuildConfig
 import com.example.ui.theme.ColorMode
 import com.example.ui.theme.FONT_SCALE_STEPS
@@ -250,6 +253,8 @@ fun SettingsScreen(
                 .padding(horizontal = spacing.screen, vertical = spacing.gap),
             verticalArrangement = Arrangement.spacedBy(spacing.gap)
         ) {
+            AccountSettingsSection()
+
             // 1. Display
             SettingsSection(icon = Icons.Outlined.Palette, title = "Display") {
                 SettingLabel("Light or dark")
@@ -1023,5 +1028,49 @@ private fun ThemeOptionCard(spec: PromptThemeSpec, selected: Boolean, onClick: (
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
             )
         }
+    }
+}
+
+
+@Preview(showBackground = true, widthDp = 412, heightDp = 915, name = "SettingsScreen Light")
+@Composable
+private fun SettingsScreenPreview() {
+    val previewSettings = AppSettings(colorMode = "light")
+    PromptOptimizerTheme(settings = previewSettings) {
+        SettingsScreen(
+            settings = previewSettings,
+            apiKeys = ProviderApiKeys(),
+            frameworks = emptyList(),
+            connectionTestStatus = null,
+            memoryProjectCount = 2,
+            memoryNoteCount = 5,
+            onSelectTheme = {},
+            onSelectColorMode = {},
+            onSelectFontStyle = {},
+            onSelectFontScale = {},
+            onToggleCompactSpacing = {},
+            onToggleEmail = {},
+            onOpenMemory = {},
+            onOpenStarterPacks = {},
+            onSelectEngine = {},
+            onSaveProviderAndKeys = { _, _ -> },
+            onTestConnection = { _, _, _ -> },
+            onToggleSaveHistory = {},
+            onToggleMaskPii = {},
+            onToggleSecureMemoryScreen = {},
+            onClearHistory = {},
+            onSaveFramework = {},
+            onDeleteFramework = {},
+            onResetFrameworks = {},
+            onExportBackupJson = { "{}" },
+            onIsEncryptedBackup = { false },
+            onImportBackupJson = { _, _, _ ->
+                Result.success(ImportSummary(0, 0, 0, 0, 0, 0, 0))
+            },
+            onOpenInsights = {},
+            onOpenOnboarding = {},
+            onRateAndReview = {},
+            onToast = {}
+        )
     }
 }

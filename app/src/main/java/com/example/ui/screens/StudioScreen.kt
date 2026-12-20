@@ -123,7 +123,9 @@ import com.example.ui.components.StudioQuickNotesSheet
 import com.example.ui.components.VoiceDictationButton
 import com.example.ui.components.copyToClipboard
 import com.example.ui.components.sharePlainText
+import androidx.compose.ui.tooling.preview.Preview
 import com.example.ui.theme.LocalExtendedColors
+import com.example.ui.theme.PromptOptimizerTheme
 import com.example.ui.theme.LocalSpacing
 import com.example.viewmodel.StudioUiState
 
@@ -841,7 +843,7 @@ fun StudioScreen(
             originalText = originalSource,
             optimizedText = state.resultText,
             subtitle = "${state.resolvedFrameworkName} · ${state.usedEngineLabel}",
-            initialMode = if (state.diffViewMode == DiffViewMode.FINAL) DiffViewMode.SIDE_BY_SIDE else state.diffViewMode,
+            initialMode = if (state.diffViewMode == DiffViewMode.FINAL) DiffViewMode.INLINE else state.diffViewMode,
             originalScore = state.originalScore?.score,
             optimizedScore = state.score?.score,
             onCopyOriginal = {
@@ -1346,4 +1348,59 @@ private fun ChipFlow(content: @Composable () -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) { content() }
+}
+
+
+@Preview(showBackground = true, widthDp = 412, heightDp = 915, name = "StudioScreen Light")
+@Composable
+private fun StudioScreenPreview() {
+    val previewSettings = AppSettings(colorMode = "light")
+    PromptOptimizerTheme(settings = previewSettings) {
+        StudioScreen(
+            state = StudioUiState(
+                draft = "Write a concise onboarding checklist for a new Android developer joining our team."
+            ),
+            settings = previewSettings,
+            frameworks = emptyList(),
+            memoryProjects = emptyList(),
+            attachableMemories = emptyList(),
+            privateMemoryCount = 0,
+            smartShareBanner = null,
+            onDraftChange = {},
+            onRedactSecrets = {},
+            onClear = {},
+            onSelectFramework = {},
+            onSelectMode = {},
+            onSelectIntensity = {},
+            onSelectTargetProfile = {},
+            onSelectProfile = {},
+            onSelectOutputLanguage = {},
+            onResetOptions = {},
+            onSelectDiffViewMode = {},
+            onAcceptResult = {},
+            onRevertResult = {},
+            onSelectVersion = {},
+            onToggleMemory = {},
+            onQuickAddAndAttachMemory = { _, _, _, _, _ -> },
+            onOpenMemory = {},
+            onOptimize = {},
+            onCancelStream = {},
+            onOfflineFallback = {},
+            onRunWorkflow = {},
+            onSaveToLibrary = { _, _ -> },
+            onSwitchShareToEmail = {},
+            onDismissShareBanner = {},
+            onAppendVoiceText = {},
+            onRequestClarify = {},
+            onSelectClarifyOption = { _, _ -> },
+            onClarifyCustomAnswerChange = { _, _ -> },
+            onApplyClarifyAndOptimize = {},
+            onDismissClarify = {},
+            onGenerateVariants = {},
+            onUseVariant = {},
+            onDismissVariants = {},
+            onApplyTraitFix = {},
+            onToast = {}
+        )
+    }
 }

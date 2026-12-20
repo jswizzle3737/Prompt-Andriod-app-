@@ -1,8 +1,35 @@
+import java.util.Base64
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
+}
+
+// Local-only builds do not require a Firebase project configuration.
+if (file("google-services.json").isFile) {
+    apply(plugin = "com.google.gms.google-services")
+}
+
+fun releaseKeystoreFile(): File? {
+    System.getenv("RELEASE_KEYSTORE_BASE64")?.takeIf { it.isNotBlank() }?.let { encoded ->
+        val directory = layout.buildDirectory.dir("signing").get().asFile
+        directory.mkdirs()
+        val output = File.createTempFile("upload-", ".jks", directory)
+        output.setReadable(false, false)
+        output.setWritable(false, false)
+        output.setReadable(true, true)
+        output.setWritable(true, true)
+        output.writeBytes(Base64.getDecoder().decode(encoded.filterNot(Char::isWhitespace)))
+        output.deleteOnExit()
+        return output
+    }
+    val path = System.getenv("RELEASE_KEYSTORE_PATH")
+        ?: System.getenv("KEYSTORE_FILE")
+        ?: (project.findProperty("RELEASE_STORE_FILE") as? String)
+        ?: "${rootDir}/release.keystore"
+    return file(path).takeIf { it.isFile }
 }
 
 android {
@@ -27,12 +54,8 @@ android {
             keyAlias = "androiddebugkey"
             keyPassword = "android"
         }
-        val releaseStorePath = System.getenv("RELEASE_KEYSTORE_PATH")
-            ?: System.getenv("KEYSTORE_FILE")
-            ?: (project.findProperty("RELEASE_STORE_FILE") as? String)
-            ?: "${rootDir}/release.keystore"
-        val releaseStoreFile = file(releaseStorePath)
-        if (releaseStoreFile.exists()) {
+        val releaseStoreFile = releaseKeystoreFile()
+        if (releaseStoreFile != null) {
             create("release") {
                 storeFile = releaseStoreFile
                 storePassword = System.getenv("RELEASE_KEYSTORE_PASSWORD")
@@ -106,6 +129,22 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.play.review)
     implementation(libs.play.review.ktx)
+    implementation(platform("com.google.firebase:firebase-bom:34.0.0"))
+    implementation("com.google.firebase:firebase-auth")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.10.2")
+    implementation("androidx.credentials:credentials:1.5.0")
+    implementation("androidx.credentials:credentials-play-services-auth:1.5.0")
+    implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
+    compileOnly("org.checkerframework:checker-qual:3.43.0")
     testImplementation(libs.junit)
     debugImplementation(libs.androidx.compose.ui.tooling)
+}
+
+gradle.taskGraph.whenReady {
+    val packagesRelease = allTasks.any { task ->
+        task.project == project && task.name in setOf("bundleRelease", "assembleRelease", "packageRelease", "packageReleaseBundle")
+    }
+    if (packagesRelease && android.signingConfigs.findByName("release") == null) {
+        throw GradleException("Release signing missing: set RELEASE_KEYSTORE_BASE64 or RELEASE_KEYSTORE_PATH and its signing credentials.")
+    }
 }
