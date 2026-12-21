@@ -7,10 +7,9 @@ import android.content.ContextWrapper
 import android.content.Intent
 import android.net.Uri
 import android.util.Log
-import com.google.android.play.core.ktx.launchReview
-import com.google.android.play.core.ktx.requestReview
 import com.google.android.play.core.review.ReviewManagerFactory
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.tasks.await
 
 /**
  * Wraps the Google Play In-App Review API and the direct Google Play Store listing redirect.
@@ -34,9 +33,9 @@ object InAppReviewManager {
         if (activity.isFinishing || activity.isDestroyed) return false
         return try {
             val manager = ReviewManagerFactory.create(activity.applicationContext)
-            val reviewInfo = manager.requestReview()
+            val reviewInfo = manager.requestReviewFlow().await()
             if (activity.isFinishing || activity.isDestroyed) return false
-            manager.launchReview(activity, reviewInfo)
+            manager.launchReviewFlow(activity, reviewInfo).await()
             true
         } catch (ce: CancellationException) {
             throw ce
