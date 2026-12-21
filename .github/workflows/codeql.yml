@@ -95,13 +95,30 @@ jobs:
     # 📚 See https://docs.github.com/en/actions/using-workflows/workflow-syntax-for-github-actions#jobsjob_idstepsrun
     - name: Run manual build steps
       if: matrix.build-mode == 'manual'
+      id: manual-build
       shell: bash
       # Autobuild runs Gradle on JDK 17; this project needs JDK 21.
       run: |
         (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.1" > /dev/null
-        ./gradlew --no-daemon :app:assembleDebug
+        if ! ./gradlew --no-daemon :app:assembleDebug > gradle-build.log 2>&1; then
+          # CodeQL's Kotlin extractor cannot read Kotlin 2.5.0 yet (supports
+          # below 2.4.30; github/codeql#23167). Tolerate exactly that failure
+          # so the java-kotlin leg does not block CI; analysis resumes on its
+          # own once CodeQL supports the pinned Kotlin. All other build errors
+          # stay fatal.
+          if grep -q "Kotlin version .* is too recent" gradle-build.log; then
+            echo "::warning::$(grep -m1 "is too recent" gradle-build.log) Skipping java-kotlin analysis until CodeQL supports the pinned Kotlin."
+            echo "kotlin_too_recent=true" >> "$GITHUB_OUTPUT"
+          else
+            cat gradle-build.log
+            exit 1
+          fi
+        fi
 
     - name: Perform CodeQL Analysis
       uses: github/codeql-action/analyze@v4
       with:
         category: "/language:${{matrix.language}}"
+      # The tolerated too-recent-Kotlin failure leaves the database without
+      # Kotlin code, so this step errors; ignore only that case.
+      continue-on-error: ${{ steps.manual-build.outputs.kotlin_too_recent == 'true' }}
