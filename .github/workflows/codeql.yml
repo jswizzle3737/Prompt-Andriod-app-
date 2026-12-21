@@ -98,7 +98,7 @@ jobs:
       shell: bash
       # Autobuild runs Gradle on JDK 17; this project needs JDK 21.
       run: |
-        yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.1" > /dev/null
+        (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.1" > /dev/null
         ./gradlew --no-daemon :app:assembleDebug
 
     - name: Perform CodeQL Analysis
