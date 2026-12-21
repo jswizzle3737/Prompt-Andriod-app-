@@ -74,6 +74,13 @@ jobs:
         java-version: '21'
         cache: gradle
 
+    - name: Verify application build without CodeQL
+      if: matrix.build-mode == 'manual'
+      shell: bash
+      run: |
+        (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.1" > /dev/null
+        ./gradlew --no-daemon :app:assembleDebug
+
     # Initializes the CodeQL tools for scanning.
     - name: Initialize CodeQL
       uses: github/codeql-action/init@v4
@@ -99,13 +106,10 @@ jobs:
       shell: bash
       # Autobuild runs Gradle on JDK 17; this project needs JDK 21.
       run: |
-        (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.1" > /dev/null
-        if ! ./gradlew --no-daemon :app:assembleDebug > gradle-build.log 2>&1; then
+        if ! ./gradlew --no-daemon --rerun-tasks --no-build-cache :app:assembleDebug > gradle-build.log 2>&1; then
           # CodeQL's Kotlin extractor cannot read Kotlin 2.5.0 yet (supports
-          # below 2.4.30; github/codeql#23167). Tolerate exactly that failure
-          # so the java-kotlin leg does not block CI; analysis resumes on its
-          # own once CodeQL supports the pinned Kotlin. All other build errors
-          # stay fatal.
+          # below 2.4.30; github/codeql#23167). The separate build above
+          # checks for application build failures without CodeQL extraction.
           if grep -q "Kotlin version .* is too recent" gradle-build.log; then
             echo "::warning::$(grep -m1 "is too recent" gradle-build.log) Skipping java-kotlin analysis until CodeQL supports the pinned Kotlin."
             echo "kotlin_too_recent=true" >> "$GITHUB_OUTPUT"
