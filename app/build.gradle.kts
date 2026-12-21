@@ -21,11 +21,17 @@ android {
     }
 
     signingConfigs {
-        create("debugConfig") {
-            storeFile = file("${rootDir}/debug.keystore")
-            storePassword = "android"
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
+        // The custom debug keystore is optional (gitignored). Without this
+        // guard, clean checkouts and CI runners that lack debug.keystore fail
+        // at :app:validateSigningDebug.
+        val debugKeystore = file("${rootDir}/debug.keystore")
+        if (debugKeystore.exists()) {
+            create("debugConfig") {
+                storeFile = debugKeystore
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
         }
         val releaseStorePath = System.getenv("RELEASE_KEYSTORE_PATH")
             ?: System.getenv("KEYSTORE_FILE")
@@ -64,7 +70,9 @@ android {
             }
         }
         debug {
-            signingConfig = signingConfigs.getByName("debugConfig")
+            // Use the custom debug keystore when present; otherwise fall back
+            // to AGP's default debug signing config.
+            signingConfigs.findByName("debugConfig")?.let { signingConfig = it }
         }
     }
 

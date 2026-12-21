@@ -912,7 +912,7 @@ class AppViewModel(
                         profileId = state.selectedProfileId,
                         quickActionId = step,
                         outputLanguage = state.outputLanguage,
-                        attachedMemories = if (stepIndex == 0) attached else emptyList()
+                        attachedMemories = if (stepIndex == workflow.steps.lastIndex) attached else emptyList() // early steps (shorten/grammar) ignore notes
                     )
                     val pair = PromptEngine.generateOfflineOptimization(req, frameworks.value)
                     text = pair.first

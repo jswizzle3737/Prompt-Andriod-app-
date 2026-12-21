@@ -1066,6 +1066,7 @@ private fun SettingsScreenPreview() {
             },
             onOpenInsights = {},
             onOpenOnboarding = {},
+            onRateAndReview = {},
             onToast = {}
         )
     }

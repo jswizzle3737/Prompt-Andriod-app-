@@ -184,7 +184,7 @@ class AppViewModelConcurrencyTest {
         vm.updateDraft("Write a product launch announcement for our new CLI tool.")
         vm.toggleAttachedMemory(mem.id)
         vm.toggleAttachedMemory(privateMem.id)
-        vm.runWorkflow("polish")
+        vm.runWorkflow("brief")
 
         waitUntil { vm.studio.value.resultText.isNotBlank() && !vm.studio.value.isOptimizing }
         val result = vm.studio.value.resultText

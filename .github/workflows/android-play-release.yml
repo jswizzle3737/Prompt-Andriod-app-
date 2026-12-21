@@ -22,13 +22,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      - uses: gradle/actions/setup-gradle@v5
-      - uses: android-actions/setup-android@v4
-        with:
-          packages: 'platform-tools'
+          cache: gradle
       - name: Prepare Android SDK and build files
         run: |
-          sdkmanager "platforms;android-37.1"
+          # GitHub-owned actions only; the runner image ships the Android SDK.
+          (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.1" > /dev/null
           chmod +x gradlew
           if [ ! -f debug.keystore ]; then
             keytool -genkeypair -keystore debug.keystore -storepass android -keypass android \
@@ -62,13 +60,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      - uses: gradle/actions/setup-gradle@v5
-      - uses: android-actions/setup-android@v4
-        with:
-          packages: 'platform-tools'
+          cache: gradle
       - name: Prepare Android SDK
         run: |
-          sdkmanager "platforms;android-37.1"
+          # GitHub-owned actions only; the runner image ships the Android SDK.
+          (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.1" > /dev/null
           chmod +x gradlew
       - name: Build and verify signed release
         shell: bash
