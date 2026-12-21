@@ -1363,6 +1363,8 @@ private fun StudioScreenPreview() {
             settings = previewSettings,
             frameworks = emptyList(),
             attachableMemories = emptyList(),
+            memoryProjects = emptyList(),
+            privateMemoryCount = 0,
             smartShareBanner = null,
             onDraftChange = {},
             onRedactSecrets = {},
@@ -1396,6 +1398,8 @@ private fun StudioScreenPreview() {
             onUseVariant = {},
             onDismissVariants = {},
             onApplyTraitFix = {},
+            onQuickAddAndAttachMemory = { _, _, _, _, _ -> },
+            onOpenMemory = {},
             onToast = {}
         )
     }
