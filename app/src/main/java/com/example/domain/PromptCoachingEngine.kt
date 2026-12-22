@@ -92,6 +92,21 @@ object PromptCoachingEngine {
     }
 
     /**
+     * Same fixes worded for the finished prompt. Offline there is no AI to act on an editing
+     * instruction, so this text is added to the prompt as is.
+     */
+    fun buildOfflineTraitFix(trait: TraitResult): String = when (trait.id) {
+        "role" -> "Act as an experienced expert in this subject."
+        "format" -> "Output format: short headings with bullets, ready to use."
+        "steps" -> "Work through this step by step, in order."
+        "constraints" -> "Constraints: stay within the request, do not invent facts, and flag edge cases."
+        "verification" -> "Before answering, double-check the result and list any assumptions."
+        "context" -> "Context: use the background given above. If something important is missing, say what it is."
+        "success" -> "Success criteria: the answer is specific, complete, and immediately actionable."
+        else -> "Make sure the answer covers: ${trait.label}."
+    }
+
+    /**
      * Formats answered clarifying questions into structured context appended to the rewrite request.
      */
     fun formatClarifyAnswers(questions: List<ClarifyingQuestion>): String {

@@ -9,7 +9,12 @@
     <string name="nav_email">Email</string>
     <string name="nav_settings">Settings</string>
     <string name="action_copy">Copy</string>
-    <string name="action_share">Share</string>
+    <string name="action_send_to_ai">Send to AI</string>
+    <string name="action_edit">Edit</string>
+    <string name="send_to_ai_help">Opens the app, or the website if it isn\'t installed. Your prompt is copied too, so paste it if the box is empty.</string>
+    <string name="send_to_ai_secret_warning">Your prompt may contain a password or key. Check it before sending.</string>
+    <string name="send_to_ai_other">Share to another app</string>
+    <string name="send_to_ai_failed">Couldn\'t open %1$s. Your prompt is copied.</string>
     <string name="studio_draft_placeholder">Type or paste a rough prompt…</string>
     <string name="library_empty_title">No saved prompts yet</string>
     <string name="library_empty_body">Save your best results from Optimize, or add a reusable prompt with the + button.</string>
@@ -21,6 +26,7 @@
     <string name="action_new_prompt">New prompt</string>
     <string name="action_undo">Undo</string>
     <string name="cleared_prompt">Prompt cleared</string>
+    <string name="replaced_prompt">Your last prompt was replaced</string>
     <string name="diff_mode_final">Final</string>
     <string name="diff_mode_inline">Inline</string>
     <string name="diff_mode_split">Split</string>
@@ -51,8 +57,9 @@
     <string name="settings_rate_review_title">Rate &amp; review</string>
     <string name="settings_rate_review_body">Leave a rating or review on Google Play.</string>
     <string name="settings_rate_review_unavailable">Couldn\'t open Google Play on this device.</string>
-    <string name="studio_toolkit_notes">Notes</string>
-    <string name="studio_toolkit_notes_count">Notes (%1$d)</string>
+    <string name="studio_loading_clarify">Finding questions…</string>
+    <string name="studio_loading_variants">Writing 3 versions…</string>
+    <string name="cd_more_ways">More ways to optimize</string>
     <string name="studio_clarify_nudge_text">Short or broad prompt — answer a few quick questions for a sharper rewrite.</string>
     <string name="studio_notes_sheet_title">Background notes</string>
     <string name="studio_notes_sheet_subtitle">Attach up to 3 notes as reusable context for your rewrite.</string>

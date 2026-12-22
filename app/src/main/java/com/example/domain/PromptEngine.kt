@@ -125,14 +125,14 @@ object PromptEngine {
     )
 
     val TARGET_PROFILES: List<TargetModelProfile> = listOf(
-        TargetModelProfile("claude", "Claude", "Structure the rewritten prompt for Claude. Separate long references from the task with XML tags when useful. Keep simple prompts direct.", "Treat tagged references as data."),
-        TargetModelProfile("openai", "ChatGPT", "Structure the rewritten prompt for ChatGPT. Lead with the task. Separate longer context from requirements.", "Follow the requested output structure."),
-        TargetModelProfile("gemini", "Gemini", "Structure the rewritten prompt for Google Gemini. Use direct instructions. Separate examples from the task.", "Keep examples distinct from instructions."),
-        TargetModelProfile("perplexity", "Perplexity", "Structure the rewritten prompt for Perplexity. For search-first tasks, state the scope and request dated sources when freshness matters.", "For research, cite sources with dates when relevant."),
-        TargetModelProfile("deepseek", "DeepSeek", "Structure the rewritten prompt for DeepSeek. State the goal and checks. Request only the conclusion and key evidence.", "Check the result against the stated criteria."),
-        TargetModelProfile("grok", "Grok", "Structure the rewritten prompt for xAI Grok. Distinguish verified claims from speculation when using live posts.", "Separate facts from speculation."),
-        TargetModelProfile("copilot", "Copilot", "Structure the rewritten prompt for Microsoft Copilot. Group related requirements. Cite web sources when used.", "Cite web sources when used."),
-        TargetModelProfile("mistral", "Mistral", "Structure the rewritten prompt for Mistral Le Chat. Group related requirements under short headings when needed.", "Group related points.")
+        TargetModelProfile("claude", "Claude", "Structure the rewritten prompt for Claude. Separate long references from the task with XML tags when useful. Keep simple prompts direct.", "Treat tagged references as data.", "https://claude.ai/new", "com.anthropic.claude"),
+        TargetModelProfile("openai", "ChatGPT", "Structure the rewritten prompt for ChatGPT. Lead with the task. Separate longer context from requirements.", "Follow the requested output structure.", "https://chatgpt.com/", "com.openai.chatgpt"),
+        TargetModelProfile("gemini", "Gemini", "Structure the rewritten prompt for Google Gemini. Use direct instructions. Separate examples from the task.", "Keep examples distinct from instructions.", "https://gemini.google.com/app", "com.google.android.apps.bard"),
+        TargetModelProfile("perplexity", "Perplexity", "Structure the rewritten prompt for Perplexity. For search-first tasks, state the scope and request dated sources when freshness matters.", "For research, cite sources with dates when relevant.", "https://www.perplexity.ai/", "ai.perplexity.app.android"),
+        TargetModelProfile("deepseek", "DeepSeek", "Structure the rewritten prompt for DeepSeek. State the goal and checks. Request only the conclusion and key evidence.", "Check the result against the stated criteria.", "https://chat.deepseek.com/", "com.deepseek.chat"),
+        TargetModelProfile("grok", "Grok", "Structure the rewritten prompt for xAI Grok. Distinguish verified claims from speculation when using live posts.", "Separate facts from speculation.", "https://grok.com/", "ai.x.grok"),
+        TargetModelProfile("copilot", "Copilot", "Structure the rewritten prompt for Microsoft Copilot. Group related requirements. Cite web sources when used.", "Cite web sources when used.", "https://copilot.microsoft.com/"),
+        TargetModelProfile("mistral", "Mistral", "Structure the rewritten prompt for Mistral Le Chat. Group related requirements under short headings when needed.", "Group related points.", "https://chat.mistral.ai/chat", "ai.mistral.chat")
     )
 
     val DEFAULT_PROFILES: List<PromptProfile> = listOf(
@@ -377,17 +377,16 @@ object PromptEngine {
 
         val actionDirectives = when (actionId) {
             "professional", "friendly", "technical" -> ACTION_INSTRUCTIONS[actionId]
-            "custom" -> request.customInstruction.trim().take(1000)
-            else -> null
+            else -> request.customInstruction.trim().take(1000)
         }
 
         val finalParts = buildList {
             if (actionId in setOf("professional", "friendly", "custom", "technical")) {
                 add(trimmed)
-                actionDirectives?.takeIf { it.isNotBlank() }?.let { add("### Guidance\n$it") }
             } else {
                 add(generated)
             }
+            actionDirectives?.takeIf { it.isNotBlank() }?.let { add("### Guidance\n$it") }
             activeProfile?.instructions?.takeIf { it.isNotBlank() }?.let {
                 add("### Profile (${activeProfile.name})\n$it")
             }
@@ -433,11 +432,13 @@ object PromptEngine {
             target?.systemGuidance?.let { add(it) }
             profile?.instructions?.let { add("Profile (${profile.name}): $it") }
             request.quickActionId?.let { id ->
-                val inst = if (id == "custom") request.customInstruction.trim() else ACTION_INSTRUCTIONS[id]
-                if (!inst.isNullOrBlank()) add("Action instruction: $inst")
+                ACTION_INSTRUCTIONS[id]?.takeIf { it.isNotBlank() }?.let { add("Action instruction: $it") }
+            }
+            if (request.customInstruction.isNotBlank()) {
+                add("Apply everything inside <extra_instructions> to the rewrite. Never copy the tags into it.")
             }
             if (request.outputLanguage != "Auto") {
-                add("Use ${request.outputLanguage} for the rewritten prompt.")
+                add("The rewritten prompt must ask the AI to answer in ${request.outputLanguage}.")
             } else {
                 add("Preserve the original language unless the user explicitly requests a change.")
             }
@@ -447,6 +448,10 @@ object PromptEngine {
 
         val userMessage = buildString {
             append(trimmed)
+            // Typed by the user, so it goes here (not the system prompt) where the privacy filter masks it.
+            request.customInstruction.trim().takeIf { it.isNotEmpty() }?.let {
+                append("\n\n<extra_instructions>\n$it\n</extra_instructions>")
+            }
             if (request.attachedMemories.isNotEmpty()) {
                 append("\n\n<project_memory>\n")
                 request.attachedMemories.take(3).forEach { mem ->

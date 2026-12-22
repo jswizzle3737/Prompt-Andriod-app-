@@ -38,13 +38,11 @@ import androidx.compose.material.icons.automirrored.outlined.CompareArrows
 import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Clear
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.ContentPaste
-import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.OfflineBolt
@@ -98,15 +96,28 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.outlined.MoreHoriz
+import androidx.compose.material3.OutlinedIconButton
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.material.icons.automirrored.outlined.Send
+import androidx.compose.material.icons.outlined.Edit
 import com.example.R
 import com.example.domain.DiffViewMode
 import com.example.domain.PromptEngine
 import com.example.domain.PromptVariantOption
 import com.example.domain.ScorerAndDiff
+import com.example.domain.SecretsGuard
 import com.example.domain.TraitResult
 import com.example.model.AppSettings
 import com.example.model.EngineType
@@ -115,6 +126,7 @@ import com.example.model.OptimizationIntensity
 import com.example.model.PromptFramework
 import com.example.model.PromptWorkflow
 import com.example.model.SmartShareBanner
+import com.example.model.TargetModelProfile
 import com.example.ui.components.ClarifyingQuestionsDialog
 import com.example.ui.components.DiffModeSelector
 import com.example.ui.components.DiffSummaryStrip
@@ -122,33 +134,31 @@ import com.example.ui.components.FullScreenDiffDialog
 import com.example.ui.components.InlineDiffPanel
 import com.example.ui.components.PromptVariantsCard
 import com.example.ui.components.SaveToLibraryDialog
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.text.style.TextOverflow
 import com.example.model.MemoryProject
 import com.example.ui.components.ScoreBadge
 import com.example.ui.components.ScoreBreakdownCard
 import com.example.ui.components.SideBySideDiffPanel
-import com.example.ui.components.WorkflowBuilderDialog
 import com.example.ui.components.StudioQuickNotesSheet
 import com.example.ui.components.VoiceDictationButton
 import com.example.ui.components.copyToClipboard
+import com.example.ui.components.openInAssistant
 import com.example.ui.components.sharePlainText
 import androidx.compose.ui.tooling.preview.Preview
 import com.example.ui.theme.LocalExtendedColors
 import com.example.ui.theme.PromptOptimizerTheme
 import com.example.ui.theme.LocalSpacing
 import com.example.viewmodel.StudioUiState
+import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 
 private val QUICK_STARTER_PROMPTS = listOf(
     "Fix code" to "Fix this crash in my Kotlin coroutine flow and explain the root cause with a clean unit test.",
     "Write a spec" to "Draft a concise product spec for a mobile offline sync feature including edge cases and rollout metrics.",
     "Summarize" to "Summarize key trends, anomalies, and three prioritized recommendations from this quarterly report."
 )
-
-/** Quick actions shown under the prompt. The rest live in the Options sheet. */
-private const val VISIBLE_QUICK_ACTIONS = 4
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -182,8 +192,7 @@ fun StudioScreen(
     onCancelStream: () -> Unit,
     onOfflineFallback: () -> Unit,
     onRunWorkflow: (String) -> Unit,
-    onSaveWorkflow: (PromptWorkflow) -> Unit,
-    onDeleteWorkflow: (String) -> Unit,
+    onManageWorkflows: () -> Unit,
     onSaveToLibrary: (title: String, labels: String) -> Unit,
     onSwitchShareToEmail: () -> Unit,
     onDismissShareBanner: () -> Unit,
@@ -200,6 +209,7 @@ fun StudioScreen(
     onToast: (String) -> Unit
 ) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val voiceUnavailable = stringResource(R.string.voice_unavailable)
     val haptic = LocalHapticFeedback.current
     val ext = LocalExtendedColors.current
@@ -210,8 +220,7 @@ fun StudioScreen(
     var showOptions by remember { mutableStateOf(false) }
     var showQuickNotes by remember { mutableStateOf(false) }
     var showMoreActions by remember { mutableStateOf(false) }
-    var showWorkflowBuilder by remember { mutableStateOf(false) }
-    var editingWorkflow by remember { mutableStateOf<PromptWorkflow?>(null) }
+    var showSendToAi by remember { mutableStateOf(false) }
     var showResultDetails by remember { mutableStateOf(false) }
     var showFullScreenDiff by remember { mutableStateOf(false) }
     var clarifyNudgeDismissed by remember { mutableStateOf(false) }
@@ -427,75 +436,7 @@ fun StudioScreen(
                 }
             }
 
-            // 2. Options + Optimize
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                OutlinedButton(
-                    onClick = { showOptions = true },
-                    enabled = !state.isOptimizing,
-                    modifier = Modifier
-                        .height(52.dp)
-                        .testTag("studio_controls_summary_pill"),
-                    shape = MaterialTheme.shapes.medium,
-                    contentPadding = PaddingValues(horizontal = 14.dp)
-                ) {
-                    BadgedBox(badge = { if (customizedControlCount > 0) Badge { Text("$customizedControlCount") } }) {
-                        Icon(Icons.Outlined.Tune, contentDescription = null, modifier = Modifier.size(20.dp))
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    Text("Options")
-                }
-
-                if (state.isOptimizing) {
-                    OutlinedButton(
-                        onClick = onCancelStream,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(52.dp)
-                            .testTag("cancel_stream_button"),
-                        shape = MaterialTheme.shapes.medium
-                    ) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                        Spacer(Modifier.width(10.dp))
-                        Text("Stop")
-                    }
-                } else {
-                    Button(
-                        onClick = { onOptimize(null) },
-                        enabled = state.draft.isNotBlank(),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(52.dp)
-                            .testTag("optimize_button"),
-                        shape = MaterialTheme.shapes.medium
-                    ) {
-                        Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = "Optimize",
-                            style = MaterialTheme.typography.labelLarge
-                        )
-                    }
-                }
-            }
-
-            // 2b. Compact Studio toolkit: Clarify, 3 versions, Notes
-            StudioToolkitRow(
-                hasDraft = state.draft.isNotBlank(),
-                isOptimizing = state.isOptimizing,
-                isLoadingClarify = state.isLoadingClarify,
-                isLoadingVariants = state.isLoadingVariants,
-                highlightClarify = state.showClarifyHint && state.resultText.isEmpty(),
-                attachedNotesCount = state.attachedMemoryIds.size,
-                onRequestClarify = onRequestClarify,
-                onGenerateVariants = onGenerateVariants,
-                onOpenQuickNotes = { showQuickNotes = true }
-            )
-
-            // 2c. Contextual Clarify nudge when the draft is short or underspecified
+            // 2. Contextual Clarify nudge when the draft is short or underspecified
             AnimatedVisibility(
                 visible = state.showClarifyHint &&
                     !clarifyNudgeDismissed &&
@@ -531,36 +472,22 @@ fun StudioScreen(
                         .testTag("studio_options_summary")
                 )
             }
+        }
 
-            // 3. A few one-tap actions, only once there's something to act on
-            AnimatedVisibility(
-                visible = state.draft.isNotBlank() && !state.isOptimizing,
-                enter = fadeIn() + expandVertically(),
-                exit = fadeOut() + shrinkVertically()
-            ) {
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    PromptEngine.QUICK_ACTIONS.take(VISIBLE_QUICK_ACTIONS).forEach { action ->
-                        AssistChip(
-                            onClick = { onOptimize(action.id) },
-                            label = { Text(action.label) },
-                            modifier = Modifier.testTag("quick_action_${action.id}")
-                        )
-                    }
-                    AssistChip(
-                        onClick = { showMoreActions = true },
-                        label = { Text("More") },
-                        leadingIcon = { Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                        modifier = Modifier.testTag("quick_action_more")
-                    )
-                }
-            }
+        // Always on screen, in thumb reach, whatever the prompt length.
+        val actionBar: @Composable () -> Unit = {
+            StudioActionBar(
+                state = state,
+                customizedCount = customizedControlCount,
+                onOpenOptions = { showOptions = true },
+                onOptimize = { onOptimize(null) },
+                onStop = onCancelStream,
+                onOpenMore = { showMoreActions = true }
+            )
         }
 
         val outputPaneContent: @Composable ColumnScope.() -> Unit = {
-            AnimatedVisibility(visible = state.variants.isNotEmpty()) {
+            AnimatedVisibility(visible = state.variants.isNotEmpty(), enter = fadeIn()) {
                 PromptVariantsCard(
                     variants = state.variants,
                     onUseVariant = onUseVariant,
@@ -616,10 +543,10 @@ fun StudioScreen(
                 }
             }
 
-            // 4. Result
+            // 3. Result
             AnimatedVisibility(
                 visible = state.resultText.isNotEmpty(),
-                enter = fadeIn() + expandVertically(),
+                enter = fadeIn(), // full height at once, so scrolling to it lands in the right place
                 exit = fadeOut() + shrinkVertically()
             ) {
                 Card(
@@ -742,16 +669,16 @@ fun StudioScreen(
                                     Text(stringResource(R.string.action_copy))
                                 }
                                 OutlinedButton(
-                                    onClick = onAcceptResult,
+                                    onClick = { showSendToAi = true },
                                     modifier = Modifier
                                         .weight(1f)
                                         .height(48.dp)
-                                        .testTag("accept_rewrite_button"),
+                                        .testTag("send_to_ai_button"),
                                     shape = MaterialTheme.shapes.medium
                                 ) {
-                                    Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Icon(Icons.AutoMirrored.Outlined.Send, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(8.dp))
-                                    Text("Keep editing")
+                                    Text(stringResource(R.string.action_send_to_ai), maxLines = 1)
                                 }
                             }
                             Row(
@@ -759,9 +686,7 @@ fun StudioScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 ResultAction(Icons.Outlined.BookmarkBorder, "Save", "save_to_library_button") { showSaveDialog = true }
-                                ResultAction(Icons.Outlined.Share, stringResource(R.string.action_share), "share_result_button") {
-                                    sharePlainText(context, state.resultText)
-                                }
+                                ResultAction(Icons.Outlined.Edit, stringResource(R.string.action_edit), "accept_rewrite_button", onClick = onAcceptResult)
                                 ResultAction(Icons.AutoMirrored.Outlined.Undo, "Original", "revert_rewrite_button", onClick = onRevertResult)
                                 ResultAction(Icons.Outlined.Add, stringResource(R.string.action_new_prompt), "new_prompt_button", onClick = onClear)
                             }
@@ -875,15 +800,16 @@ fun StudioScreen(
                     .testTag("studio_two_pane_layout"),
                 horizontalArrangement = Arrangement.spacedBy(spacing.gap)
             ) {
-                Column(
-                    modifier = Modifier
-                        .weight(0.46f)
-                        .fillMaxHeight()
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(spacing.gap)
-                ) {
-                    inputPaneContent()
-                    Spacer(Modifier.height(spacing.gap))
+                Column(modifier = Modifier.weight(0.46f).fillMaxHeight()) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(spacing.gap)
+                    ) {
+                        inputPaneContent()
+                    }
+                    actionBar()
                 }
                 Column(
                     modifier = Modifier
@@ -897,17 +823,49 @@ fun StudioScreen(
                 }
             }
         } else {
-            Column(
-                modifier = Modifier
-                    .widthIn(max = 720.dp)
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = spacing.screen, vertical = spacing.gap),
-                verticalArrangement = Arrangement.spacedBy(spacing.gap)
-            ) {
-                inputPaneContent()
-                outputPaneContent()
-                Spacer(Modifier.height(spacing.gap))
+            val scrollState = rememberScrollState()
+            var outputTop by remember { mutableIntStateOf(0) }
+            val hasOutput = state.resultText.isNotEmpty() || state.variants.isNotEmpty()
+            suspend fun scrollToOutput() {
+                // Wait until the new content is measured. A lone error message may never fill a screen, so don't wait forever.
+                withTimeoutOrNull(300) { snapshotFlow { scrollState.maxValue }.first { it >= outputTop } }
+                scrollState.animateScrollTo(outputTop)
+                // The Clarify tip may have collapsed above it meanwhile.
+                if (scrollState.value != outputTop) scrollState.animateScrollTo(outputTop)
+            }
+
+            // Counts a streaming answer as the next version, so finishing it does not scroll a second time.
+            val runNumber = (state.versions.lastOrNull()?.index ?: 0) + if (state.isStreaming) 1 else 0
+            var shownRun by remember { mutableIntStateOf(runNumber) }
+            LaunchedEffect(runNumber) {
+                val isNew = runNumber > shownRun
+                shownRun = runNumber
+                if (isNew) scrollToOutput()
+            }
+            LaunchedEffect(state.variants) { if (state.variants.isNotEmpty()) scrollToOutput() }
+            LaunchedEffect(state.errorMessage) { if (state.errorMessage != null) scrollToOutput() }
+
+            Column(modifier = Modifier.widthIn(max = 720.dp).fillMaxSize()) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(scrollState)
+                        .padding(horizontal = spacing.screen, vertical = spacing.gap),
+                    verticalArrangement = Arrangement.spacedBy(spacing.gap)
+                ) {
+                    inputPaneContent()
+                    Column(
+                        modifier = Modifier
+                            .onPlaced { outputTop = it.positionInParent().y.roundToInt() }
+                            // A full screen of room, so even a short or still-streaming result can scroll to the top.
+                            .heightIn(min = if (hasOutput) with(LocalDensity.current) { scrollState.viewportSize.toDp() } else 0.dp),
+                        verticalArrangement = Arrangement.spacedBy(spacing.gap)
+                    ) {
+                        outputPaneContent()
+                    }
+                }
+                Box(Modifier.padding(horizontal = spacing.screen)) { actionBar() }
             }
         }
     }
@@ -947,6 +905,25 @@ fun StudioScreen(
         )
     }
 
+    if (showSendToAi) {
+        SendToAiSheet(
+            preferredId = state.selectedTargetProfileId,
+            mayContainSecret = remember(state.resultText) { SecretsGuard.detectSecrets(state.resultText).isNotEmpty() },
+            onSend = { target ->
+                showSendToAi = false
+                copyToClipboard(context, "Optimized Prompt", state.resultText, isSensitive = isSensitiveCopy)
+                if (!openInAssistant(context, target, state.resultText)) {
+                    onToast(resources.getString(R.string.send_to_ai_failed, target.name))
+                }
+            },
+            onShare = {
+                showSendToAi = false
+                sharePlainText(context, state.resultText)
+            },
+            onDismiss = { showSendToAi = false }
+        )
+    }
+
     if (showMoreActions) {
         MoreActionsSheet(
             state = state,
@@ -956,30 +933,14 @@ fun StudioScreen(
                 action()
             },
             onOptimize = onOptimize,
+            onRequestClarify = onRequestClarify,
+            onGenerateVariants = onGenerateVariants,
             onRunWorkflow = onRunWorkflow,
-            onCreateWorkflow = {
+            onManageWorkflows = {
                 showMoreActions = false
-                editingWorkflow = null
-                showWorkflowBuilder = true
-            },
-            onEditWorkflow = { wf ->
-                showMoreActions = false
-                editingWorkflow = wf
-                showWorkflowBuilder = true
+                onManageWorkflows()
             },
             onDismiss = { showMoreActions = false }
-        )
-    }
-
-    if (showWorkflowBuilder) {
-        WorkflowBuilderDialog(
-            initialWorkflow = editingWorkflow,
-            onSave = onSaveWorkflow,
-            onDelete = if (editingWorkflow != null && editingWorkflow?.isDefault == false) onDeleteWorkflow else null,
-            onDismiss = {
-                showWorkflowBuilder = false
-                editingWorkflow = null
-            }
         )
     }
 
@@ -1074,122 +1035,92 @@ private fun NoticeBanner(
 }
 
 @Composable
-private fun StudioToolkitRow(
-    hasDraft: Boolean,
-    isOptimizing: Boolean,
-    isLoadingClarify: Boolean,
-    isLoadingVariants: Boolean,
-    highlightClarify: Boolean,
-    attachedNotesCount: Int,
-    onRequestClarify: () -> Unit,
-    onGenerateVariants: () -> Unit,
-    onOpenQuickNotes: () -> Unit
+private fun StudioActionBar(
+    state: StudioUiState,
+    customizedCount: Int,
+    onOpenOptions: () -> Unit,
+    onOptimize: () -> Unit,
+    onStop: () -> Unit,
+    onOpenMore: () -> Unit
 ) {
-    val notesLabel = if (attachedNotesCount > 0) {
-        stringResource(R.string.studio_toolkit_notes_count, attachedNotesCount)
-    } else {
-        stringResource(R.string.studio_toolkit_notes)
+    val focusManager = LocalFocusManager.current
+    val preparing = when {
+        state.isLoadingClarify -> stringResource(R.string.studio_loading_clarify)
+        state.isLoadingVariants -> stringResource(R.string.studio_loading_variants)
+        else -> null
     }
+    val busy = state.isOptimizing || preparing != null
     Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        StudioToolkitAction(
-            icon = Icons.AutoMirrored.Outlined.HelpOutline,
-            label = stringResource(R.string.action_clarify),
-            highlighted = highlightClarify && hasDraft && !isOptimizing,
-            loading = isLoadingClarify,
-            enabled = hasDraft && !isOptimizing && !isLoadingClarify,
-            testTag = "studio_clarify_button",
-            onClick = onRequestClarify,
-            modifier = Modifier.weight(1f)
-        )
-        StudioToolkitAction(
-            icon = Icons.Outlined.Layers,
-            label = stringResource(R.string.action_variants),
-            highlighted = false,
-            loading = isLoadingVariants,
-            enabled = hasDraft && !isOptimizing && !isLoadingVariants,
-            testTag = "studio_variants_button",
-            onClick = onGenerateVariants,
-            modifier = Modifier.weight(1f)
-        )
-        StudioToolkitAction(
-            icon = Icons.Outlined.Memory,
-            label = notesLabel,
-            highlighted = attachedNotesCount > 0,
-            loading = false,
-            enabled = !isOptimizing,
-            testTag = "studio_notes_button",
-            onClick = onOpenQuickNotes,
-            modifier = Modifier.weight(1f)
-        )
-    }
-}
-
-@Composable
-private fun StudioToolkitAction(
-    icon: ImageVector,
-    label: String,
-    highlighted: Boolean,
-    loading: Boolean,
-    enabled: Boolean,
-    testTag: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val ext = LocalExtendedColors.current
-    val containerColor = when {
-        highlighted -> ext.accentSoft
-        else -> MaterialTheme.colorScheme.surface
-    }
-    val contentColor = when {
-        !enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
-        highlighted -> ext.accentFg
-        else -> MaterialTheme.colorScheme.onSurface
-    }
-    val borderColor = when {
-        highlighted -> MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
-        else -> MaterialTheme.colorScheme.outlineVariant
-    }
-
-    Surface(
-        onClick = onClick,
-        enabled = enabled,
-        shape = MaterialTheme.shapes.medium,
-        color = containerColor,
-        border = BorderStroke(1.dp, borderColor),
-        modifier = modifier
-            .heightIn(min = 48.dp)
-            .testTag(testTag)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically
+        OutlinedButton(
+            onClick = onOpenOptions,
+            enabled = !busy,
+            modifier = Modifier
+                .height(52.dp)
+                .testTag("studio_controls_summary_pill"),
+            shape = MaterialTheme.shapes.medium,
+            contentPadding = PaddingValues(horizontal = 14.dp)
         ) {
-            if (loading) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(16.dp),
-                    strokeWidth = 2.dp,
-                    color = contentColor
-                )
-            } else {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = contentColor,
-                    modifier = Modifier.size(18.dp)
-                )
+            BadgedBox(badge = { if (customizedCount > 0) Badge { Text("$customizedCount") } }) {
+                Icon(Icons.Outlined.Tune, contentDescription = null, modifier = Modifier.size(20.dp))
             }
-            Spacer(Modifier.width(6.dp))
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge,
-                color = contentColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Spacer(Modifier.width(8.dp))
+            Text("Options")
+        }
+        if (state.isOptimizing) {
+            OutlinedButton(
+                onClick = onStop,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(52.dp)
+                    .testTag("cancel_stream_button"),
+                shape = MaterialTheme.shapes.medium
+            ) {
+                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                Spacer(Modifier.width(10.dp))
+                Text("Stop")
+            }
+        } else {
+            Button(
+                onClick = {
+                    focusManager.clearFocus() // closes the keyboard so the result is visible
+                    onOptimize()
+                },
+                enabled = state.draft.isNotBlank() && !busy,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(52.dp)
+                    .testTag("optimize_button"),
+                shape = MaterialTheme.shapes.medium,
+                contentPadding = PaddingValues(horizontal = 12.dp)
+            ) {
+                if (preparing != null) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                } else {
+                    Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(20.dp))
+                }
+                Spacer(Modifier.width(8.dp))
+                Text(preparing ?: "Optimize", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        OutlinedIconButton(
+            onClick = {
+                focusManager.clearFocus()
+                onOpenMore()
+            },
+            enabled = !busy,
+            modifier = Modifier
+                .size(52.dp)
+                .testTag("quick_action_more"),
+            shape = MaterialTheme.shapes.medium,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        ) {
+            Icon(Icons.Outlined.MoreHoriz, contentDescription = stringResource(R.string.cd_more_ways))
         }
     }
 }
@@ -1429,9 +1360,10 @@ private fun MoreActionsSheet(
     workflows: List<PromptWorkflow>,
     onRun: (() -> Unit) -> Unit,
     onOptimize: (String?) -> Unit,
+    onRequestClarify: () -> Unit,
+    onGenerateVariants: () -> Unit,
     onRunWorkflow: (String) -> Unit,
-    onCreateWorkflow: () -> Unit,
-    onEditWorkflow: (PromptWorkflow) -> Unit,
+    onManageWorkflows: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -1450,9 +1382,39 @@ private fun MoreActionsSheet(
         ) {
             Text("More ways to optimize", style = MaterialTheme.typography.titleLarge)
 
+            OptionGroup(
+                "Get a better fit",
+                helper = "Clarify asks a few quick questions first. 3 versions gives you rewrites to pick from."
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = { onRun(onRequestClarify) },
+                        enabled = enabled,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("studio_clarify_button")
+                    ) {
+                        Icon(Icons.AutoMirrored.Outlined.HelpOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(stringResource(R.string.action_clarify))
+                    }
+                    OutlinedButton(
+                        onClick = { onRun(onGenerateVariants) },
+                        enabled = enabled,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("studio_variants_button")
+                    ) {
+                        Icon(Icons.Outlined.Layers, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(stringResource(R.string.action_variants))
+                    }
+                }
+            }
+
             OptionGroup("Rewrite as") {
                 ChipFlow {
-                    PromptEngine.QUICK_ACTIONS.drop(VISIBLE_QUICK_ACTIONS).forEach { action ->
+                    PromptEngine.QUICK_ACTIONS.forEach { action ->
                         AssistChip(
                             onClick = { onRun { onOptimize(action.id) } },
                             enabled = enabled,
@@ -1496,18 +1458,6 @@ private fun MoreActionsSheet(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
-                                if (!wf.isDefault) {
-                                    IconButton(
-                                        onClick = { onEditWorkflow(wf) },
-                                        modifier = Modifier.testTag("edit_workflow_${wf.id}")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Edit,
-                                            contentDescription = "Edit ${wf.name}",
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                }
                                 AssistChip(
                                     onClick = { onRun { onRunWorkflow(wf.id) } },
                                     enabled = enabled,
@@ -1525,16 +1475,10 @@ private fun MoreActionsSheet(
                         }
                     }
 
-                    OutlinedButton(
-                        onClick = onCreateWorkflow,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("studio_new_workflow_button")
-                    ) {
-                        Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Create custom workflow")
-                    }
+                    TextButton(
+                        onClick = onManageWorkflows,
+                        modifier = Modifier.testTag("studio_manage_workflows_button")
+                    ) { Text("Add or edit workflows in Settings") }
                 }
             }
 
@@ -1544,6 +1488,63 @@ private fun MoreActionsSheet(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SendToAiSheet(
+    preferredId: String,
+    mayContainSecret: Boolean,
+    onSend: (TargetModelProfile) -> Unit,
+    onShare: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .navigationBarsPadding()
+                .padding(bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Text(stringResource(R.string.action_send_to_ai), style = MaterialTheme.typography.titleLarge)
+            if (mayContainSecret) {
+                Text(
+                    text = stringResource(R.string.send_to_ai_secret_warning),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = LocalExtendedColors.current.danger,
+                    modifier = Modifier.testTag("send_to_ai_secret_warning")
+                )
+            }
+            // The AI picked in Options comes first.
+            PromptEngine.TARGET_PROFILES.sortedByDescending { it.id == preferredId }.chunked(2).forEach { pair ->
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    pair.forEach { target ->
+                        OutlinedButton(
+                            onClick = { onSend(target) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("send_to_${target.id}"),
+                            shape = MaterialTheme.shapes.medium
+                        ) { Text(target.name) }
+                    }
+                }
+            }
+            Text(
+                text = stringResource(R.string.send_to_ai_help),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            TextButton(onClick = onShare, modifier = Modifier.testTag("share_result_button")) {
+                Icon(Icons.Outlined.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(stringResource(R.string.send_to_ai_other))
             }
         }
     }
@@ -1617,8 +1618,7 @@ private fun StudioScreenLightPreview() {
             onCancelStream = {},
             onOfflineFallback = {},
             onRunWorkflow = {},
-            onSaveWorkflow = {},
-            onDeleteWorkflow = {},
+            onManageWorkflows = {},
             onSaveToLibrary = { _, _ -> },
             onSwitchShareToEmail = {},
             onDismissShareBanner = {},
@@ -1768,8 +1768,7 @@ private fun StudioScreenTabletPreview() {
             onCancelStream = {},
             onOfflineFallback = {},
             onRunWorkflow = {},
-            onSaveWorkflow = {},
-            onDeleteWorkflow = {},
+            onManageWorkflows = {},
             onSaveToLibrary = { _, _ -> },
             onSwitchShareToEmail = {},
             onDismissShareBanner = {},
@@ -1831,8 +1830,7 @@ private fun StudioScreenDarkPreview() {
             onCancelStream = {},
             onOfflineFallback = {},
             onRunWorkflow = {},
-            onSaveWorkflow = {},
-            onDeleteWorkflow = {},
+            onManageWorkflows = {},
             onSaveToLibrary = { _, _ -> },
             onSwitchShareToEmail = {},
             onDismissShareBanner = {},

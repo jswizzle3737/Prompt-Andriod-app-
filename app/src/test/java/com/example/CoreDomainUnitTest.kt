@@ -346,4 +346,29 @@ class CoreDomainUnitTest {
         assertEquals(1, wfCategory!!.newCount)
         assertEquals(1, wfCategory.skippedCount)
     }
+
+    @Test
+    fun customInstruction_reachesOfflineAndProviderPromptsWithoutAnActionId() {
+        val req = OptimizationRequest(
+            draft = "write a launch post",
+            customInstruction = "Audience -> alice@example.com",
+            outputLanguage = "French"
+        )
+
+        assertTrue(PromptEngine.generateOfflineOptimization(req).first.contains("Audience -> alice@example.com"))
+
+        val (system, user, _) = PromptEngine.buildProviderPrompts(req)
+        assertTrue(user.contains("Audience -> alice@example.com"))
+        // Only the user message is masked for emails and phone numbers, so typed answers must stay out of here.
+        assertFalse(system.contains("alice@example.com"))
+        assertTrue(system.contains("answer in French"))
+    }
+
+    @Test
+    fun offlineTraitFix_makesEveryMissingTraitPass() {
+        ScorerAndDiff.scorePrompt("hello").missed.forEach { trait ->
+            val fixed = "hello\n\n" + PromptCoachingEngine.buildOfflineTraitFix(trait)
+            assertTrue(trait.id, ScorerAndDiff.scorePrompt(fixed).hit.any { it.id == trait.id })
+        }
+    }
 }

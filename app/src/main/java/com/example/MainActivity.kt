@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -135,7 +136,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        captureIncomingIntent(intent)
+        // A recreated activity (rotation, dark mode) keeps its old intent; reading it again would overwrite the draft.
+        if (savedInstanceState == null) captureIncomingIntent(intent)
 
         setContent {
             val pendingShare by incomingShareFlow.collectAsStateWithLifecycle()
@@ -223,6 +225,7 @@ private fun PromptOptimizerShell(
     val smartShareBanner by viewModel.smartShareBanner.collectAsStateWithLifecycle()
     val pendingNavRoute by viewModel.pendingNavRoute.collectAsStateWithLifecycle()
     val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
+    val draftReplaced by viewModel.draftReplaced.collectAsStateWithLifecycle()
     val pendingInAppReview by viewModel.pendingInAppReview.collectAsStateWithLifecycle()
     val analytics by viewModel.analytics.collectAsStateWithLifecycle()
 
@@ -293,16 +296,25 @@ private fun PromptOptimizerShell(
     val currentTab = tabs.find { currentDestination?.hasRoute(it.route::class) == true }
     val scope = rememberCoroutineScope()
     val clearedMessage = stringResource(R.string.cleared_prompt)
+    val replacedMessage = stringResource(R.string.replaced_prompt)
     val undoLabel = stringResource(R.string.action_undo)
     val reviewUnavailableMessage = stringResource(R.string.settings_rate_review_unavailable)
 
+    suspend fun offerStudioUndo(message: String) {
+        snackbarHostState.currentSnackbarData?.dismiss()
+        val result = snackbarHostState.showSnackbar(message, actionLabel = undoLabel, duration = SnackbarDuration.Short)
+        if (result == SnackbarResult.ActionPerformed) viewModel.undoClearStudio()
+    }
+
     fun clearStudioWithUndo() {
         viewModel.clearStudio()
-        scope.launch {
-            snackbarHostState.currentSnackbarData?.dismiss()
-            val result = snackbarHostState.showSnackbar(clearedMessage, actionLabel = undoLabel, duration = SnackbarDuration.Short)
-            if (result == SnackbarResult.ActionPerformed) viewModel.undoClearStudio()
-        }
+        scope.launch { offerStudioUndo(clearedMessage) }
+    }
+
+    LaunchedEffect(draftReplaced) {
+        if (!draftReplaced) return@LaunchedEffect
+        viewModel.consumeDraftReplaced()
+        scope.launch { offerStudioUndo(replacedMessage) }
     }
 
     // Turning Email off while looking at it would leave a screen with no tab.
@@ -340,7 +352,10 @@ private fun PromptOptimizerShell(
         Scaffold(
             contentWindowInsets = WindowInsets.safeDrawing,
             containerColor = MaterialTheme.colorScheme.background,
-            snackbarHost = { SnackbarHost(snackbarHostState) },
+            snackbarHost = {
+                // Keep messages clear of the action bar pinned at the bottom of Optimize.
+                SnackbarHost(snackbarHostState, Modifier.padding(bottom = if (currentTab == STUDIO_TAB) 68.dp else 0.dp))
+            },
             topBar = {
                 TopAppBar(
                     colors = TopAppBarDefaults.topAppBarColors(
@@ -414,6 +429,8 @@ private fun PromptOptimizerShell(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
+                    // Otherwise imePadding() counts the tab bar twice and leaves a gap above the keyboard.
+                    .consumeWindowInsets(innerPadding)
             ) {
                 if (useNavRail) {
                     NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
@@ -475,8 +492,7 @@ private fun PromptOptimizerShell(
                                 onCancelStream = viewModel::cancelStudioStream,
                                 onOfflineFallback = viewModel::runOfflineFallback,
                                 onRunWorkflow = viewModel::runWorkflow,
-                                onSaveWorkflow = viewModel::upsertCustomWorkflow,
-                                onDeleteWorkflow = viewModel::deleteWorkflow,
+                                onManageWorkflows = { navigateToTab(SettingsRoute) },
                                 onSaveToLibrary = viewModel::saveCurrentToLibrary,
                                 onSwitchShareToEmail = viewModel::routeShareToEmail,
                                 onDismissShareBanner = viewModel::dismissSmartShare,

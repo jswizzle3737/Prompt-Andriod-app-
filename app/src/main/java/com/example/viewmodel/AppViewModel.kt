@@ -59,6 +59,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -96,6 +97,7 @@ data class StudioUiState(
     val lastMaskedPii: Boolean = false,
     val canFallbackOffline: Boolean = false,
     val pendingFallbackQuickActionId: String? = null,
+    val pendingFallbackInstruction: String = "",
     val clarifyingQuestions: List<ClarifyingQuestion> = emptyList(),
     val isLoadingClarify: Boolean = false,
     val showClarifyHint: Boolean = false,
@@ -219,6 +221,10 @@ class AppViewModel(
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
 
+    /** True once after loaded text replaced existing work, so the screen can offer Undo. */
+    private val _draftReplaced = MutableStateFlow(false)
+    val draftReplaced: StateFlow<Boolean> = _draftReplaced.asStateFlow()
+
     private val _pendingInAppReview = MutableStateFlow(false)
     val pendingInAppReview: StateFlow<Boolean> = _pendingInAppReview.asStateFlow()
 
@@ -238,8 +244,10 @@ class AppViewModel(
     private var userModifiedProfile = false
     private var userModifiedLanguage = false
 
+    private val restoreJob: Job
+
     init {
-        viewModelScope.launch {
+        restoreJob = viewModelScope.launch {
             repository.initialize()
             val saved = repository.getCurrentSettings()
 
@@ -309,6 +317,10 @@ class AppViewModel(
         _toastMessage.value = msg
     }
 
+    fun consumeDraftReplaced() {
+        _draftReplaced.value = false
+    }
+
     fun consumePendingNavRoute() {
         _pendingNavRoute.value = null
     }
@@ -334,9 +346,10 @@ class AppViewModel(
                 _pendingNavRoute.value = ROUTE_EMAIL
                 showToast("Email detected, opened in Email")
             } else {
-                updateDraft(cleaned)
+                // On a cold start, let the saved draft load first so it can be undone back to.
+                restoreJob.join()
+                replaceDraft(cleaned, "Shared text added to Optimize")
                 _pendingNavRoute.value = ROUTE_STUDIO
-                showToast("Shared text added to Optimize")
             }
         }
     }
@@ -353,7 +366,7 @@ class AppViewModel(
 
     fun routeShareToStudio() {
         val banner = _smartShareBanner.value ?: return
-        updateDraft(banner.text)
+        replaceDraft(banner.text, "Shared text added to Optimize")
         _smartShareBanner.value = banner.copy(detectedAsEmail = false)
         _pendingNavRoute.value = ROUTE_STUDIO
     }
@@ -665,9 +678,14 @@ class AppViewModel(
         }
     }
 
-    fun loadTextIntoStudio(text: String) {
+    fun loadTextIntoStudio(text: String) = replaceDraft(text, "Added to Optimize")
+
+    /** Starts over with [text]. If that replaced earlier work, [undoClearStudio] brings it back. */
+    private fun replaceDraft(text: String, message: String) {
+        val hadWork = _studio.value.run { draft.isNotBlank() || resultText.isNotBlank() }
+        clearStudio()
         updateDraft(text)
-        showToast("Added to Optimize")
+        if (hadWork) _draftReplaced.value = true else showToast(message)
     }
 
     fun cancelStudioStream() {
@@ -684,7 +702,12 @@ class AppViewModel(
         }
     }
 
-    fun runOptimize(quickActionId: String? = null, customInstruction: String = "", forceOffline: Boolean = false) {
+    fun runOptimize(
+        quickActionId: String? = null,
+        customInstruction: String = "",
+        offlineInstruction: String = customInstruction,
+        forceOffline: Boolean = false
+    ) {
         val state = _studio.value
         val trimmed = state.draft.trim()
         if (trimmed.isEmpty()) {
@@ -704,7 +727,7 @@ class AppViewModel(
             targetProfileId = state.selectedTargetProfileId,
             profileId = state.selectedProfileId,
             quickActionId = quickActionId,
-            customInstruction = customInstruction,
+            customInstruction = if (engine == EngineType.OFFLINE) offlineInstruction else customInstruction,
             outputLanguage = state.outputLanguage,
             attachedMemories = attached
         )
@@ -744,15 +767,11 @@ class AppViewModel(
             _studio.update {
                 it.copy(
                     isOptimizing = true,
-                    isStreaming = true,
-                    originalDraftBeforeResult = trimmed,
-                    resolvedFrameworkName = fw.name,
-                    resolvedFrameworkId = fw.id,
-                    usedEngineLabel = "${engine.label} · streaming…",
-                    resultText = "",
+                    isStreaming = false,
                     errorMessage = null,
                     canFallbackOffline = false,
                     pendingFallbackQuickActionId = quickActionId,
+                    pendingFallbackInstruction = offlineInstruction,
                     statusNotice = if (!currentSettings.maskPiiBeforeSending) {
                         "Privacy filter is off for this request."
                     } else null
@@ -769,8 +788,24 @@ class AppViewModel(
                     maskPii = currentSettings.maskPiiBeforeSending
                 ).collect { event ->
                     when (event) {
-                        is StreamEvent.Chunk -> {
-                            _studio.update { it.copy(resultText = event.accumulated) }
+                        // The previous result stays up until new text arrives; its score and diff go with it.
+                        is StreamEvent.Chunk -> _studio.update {
+                            it.copy(
+                                isStreaming = true,
+                                originalDraftBeforeResult = trimmed,
+                                resolvedFrameworkName = fw.name,
+                                resolvedFrameworkId = fw.id,
+                                usedEngineLabel = engine.label,
+                                resultText = event.accumulated,
+                                score = null,
+                                originalScore = null,
+                                evaluation = null,
+                                chips = emptyList(),
+                                diffSegments = emptyList(),
+                                diffStats = null,
+                                sideBySideRows = emptyList(),
+                                activeVersionIndex = -1
+                            )
                         }
                         is StreamEvent.Completed -> {
                             val maskNote = if (event.maskedPii) {
@@ -817,8 +852,12 @@ class AppViewModel(
     }
 
     fun runOfflineFallback() {
-        val qa = _studio.value.pendingFallbackQuickActionId
-        runOptimize(quickActionId = qa, forceOffline = true)
+        val st = _studio.value
+        runOptimize(
+            quickActionId = st.pendingFallbackQuickActionId,
+            customInstruction = st.pendingFallbackInstruction,
+            forceOffline = true
+        )
     }
 
     private suspend fun finalizeStudioResult(
@@ -857,7 +896,7 @@ class AppViewModel(
             )
         } else state.versions
 
-        val nextIndex = existingVersions.size
+        val nextIndex = existingVersions.last().index + 1
         val newVersion = PromptVersion(
             index = nextIndex,
             label = "v$nextIndex · ${quickActionId?.replaceFirstChar { it.uppercase() } ?: resolvedFw.name}",
@@ -866,7 +905,8 @@ class AppViewModel(
             engineLabel = engineLabel,
             score = metrics.score.score
         )
-        val updatedVersions = (existingVersions + newVersion).takeLast(13)
+        // Cap the list, but never drop "Original".
+        val updatedVersions = existingVersions.take(1) + (existingVersions.drop(1) + newVersion).takeLast(12)
 
         _studio.update {
             it.copy(
@@ -975,7 +1015,7 @@ class AppViewModel(
                             currentText = res.text
                             lastFw = resolvedFw
                             usedLive = true
-                            if (res.maskedPii) maskedAny = true
+                            if (res.maskedCount) maskedAny = true
                         }
                         is ProviderResult.Error -> {
                             fellBackOffline = true
@@ -1023,7 +1063,7 @@ class AppViewModel(
             repository.saveLibraryEntry(
                 title = title,
                 text = body,
-                original = st.draft,
+                original = if (st.resultText.isBlank()) st.draft else st.originalDraftBeforeResult.ifBlank { st.draft },
                 labelsInput = labels,
                 framework = st.resolvedFrameworkName,
                 engine = st.usedEngineLabel
@@ -1724,7 +1764,7 @@ class AppViewModel(
     }
 
     fun applyVariant(variant: PromptVariantOption) {
-        val orig = _studio.value.originalDraftBeforeResult.ifBlank { _studio.value.draft }
+        val orig = _studio.value.draft.trim()
         val targetFwId = when (variant.id) {
             "concise" -> "concise"
             "reasoning" -> "chain-of-thought"
@@ -1756,7 +1796,11 @@ class AppViewModel(
         if (base.isBlank()) return
         val instruction = PromptCoachingEngine.buildTraitFixInstruction(trait)
         updateDraft(base)
-        runOptimize(quickActionId = null, customInstruction = instruction)
+        runOptimize(
+            quickActionId = "custom",
+            customInstruction = instruction,
+            offlineInstruction = PromptCoachingEngine.buildOfflineTraitFix(trait)
+        )
         showToast("Fixing: ${trait.label}")
     }
 

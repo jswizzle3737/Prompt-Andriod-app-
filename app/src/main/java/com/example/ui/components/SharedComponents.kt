@@ -1,12 +1,14 @@
 package com.example.ui.components
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.PersistableBundle
 import android.view.WindowManager
@@ -36,6 +38,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.domain.PromptEngine
+import com.example.model.TargetModelProfile
 import com.example.ui.theme.LocalExtendedColors
 
 /**
@@ -64,6 +67,28 @@ fun sharePlainText(context: Context, text: String, title: String = "Share prompt
         putExtra(Intent.EXTRA_TEXT, text)
     }
     context.startActivity(Intent.createChooser(intent, title))
+}
+
+/**
+ * Opens the assistant's app with [text] filled in, or its website when the app can't take it.
+ * The text never goes in the web address: that would leave it in browser history, and some sites send it unasked.
+ * Callers copy the text first so it can be pasted. Returns false when nothing could be opened.
+ */
+fun openInAssistant(context: Context, target: TargetModelProfile, text: String): Boolean {
+    val share = target.androidPackage?.let { pkg ->
+        Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text).setPackage(pkg)
+    }
+    val website = Intent(Intent.ACTION_VIEW, Uri.parse(target.webUrl))
+    return listOfNotNull(share, website).any { intent ->
+        try {
+            context.startActivity(intent)
+            true
+        } catch (_: ActivityNotFoundException) {
+            false
+        } catch (_: SecurityException) {
+            false
+        }
+    }
 }
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
