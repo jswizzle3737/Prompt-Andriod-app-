@@ -9,7 +9,12 @@
     <string name="nav_email">Email</string>
     <string name="nav_settings">Settings</string>
     <string name="action_copy">Copy</string>
-    <string name="action_share">Share</string>
+    <string name="action_send_to_ai">Send to AI</string>
+    <string name="action_edit">Edit</string>
+    <string name="send_to_ai_help">Opens the app, or the website if it isn\'t installed. Your prompt is copied too, so paste it if the box is empty.</string>
+    <string name="send_to_ai_secret_warning">Your prompt may contain a password or key. Check it before sending.</string>
+    <string name="send_to_ai_other">Share to another app</string>
+    <string name="send_to_ai_failed">Couldn\'t open %1$s. Your prompt is copied.</string>
     <string name="studio_draft_placeholder">Type or paste a rough prompt…</string>
     <string name="library_empty_title">No saved prompts yet</string>
     <string name="library_empty_body">Save your best results from Optimize, or add a reusable prompt with the + button.</string>

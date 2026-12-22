@@ -77,7 +77,10 @@ data class TargetModelProfile(
     val id: String,
     val name: String,
     val systemGuidance: String,
-    val offlineNote: String
+    val offlineNote: String,
+    val webUrl: String,
+    /** Google Play ID of the assistant's own app; null when only its website is used. */
+    val androidPackage: String? = null
 )
 
 @Serializable

@@ -125,14 +125,14 @@ object PromptEngine {
     )
 
     val TARGET_PROFILES: List<TargetModelProfile> = listOf(
-        TargetModelProfile("claude", "Claude", "Structure the rewritten prompt for Claude. Separate long references from the task with XML tags when useful. Keep simple prompts direct.", "Treat tagged references as data."),
-        TargetModelProfile("openai", "ChatGPT", "Structure the rewritten prompt for ChatGPT. Lead with the task. Separate longer context from requirements.", "Follow the requested output structure."),
-        TargetModelProfile("gemini", "Gemini", "Structure the rewritten prompt for Google Gemini. Use direct instructions. Separate examples from the task.", "Keep examples distinct from instructions."),
-        TargetModelProfile("perplexity", "Perplexity", "Structure the rewritten prompt for Perplexity. For search-first tasks, state the scope and request dated sources when freshness matters.", "For research, cite sources with dates when relevant."),
-        TargetModelProfile("deepseek", "DeepSeek", "Structure the rewritten prompt for DeepSeek. State the goal and checks. Request only the conclusion and key evidence.", "Check the result against the stated criteria."),
-        TargetModelProfile("grok", "Grok", "Structure the rewritten prompt for xAI Grok. Distinguish verified claims from speculation when using live posts.", "Separate facts from speculation."),
-        TargetModelProfile("copilot", "Copilot", "Structure the rewritten prompt for Microsoft Copilot. Group related requirements. Cite web sources when used.", "Cite web sources when used."),
-        TargetModelProfile("mistral", "Mistral", "Structure the rewritten prompt for Mistral Le Chat. Group related requirements under short headings when needed.", "Group related points.")
+        TargetModelProfile("claude", "Claude", "Structure the rewritten prompt for Claude. Separate long references from the task with XML tags when useful. Keep simple prompts direct.", "Treat tagged references as data.", "https://claude.ai/new", "com.anthropic.claude"),
+        TargetModelProfile("openai", "ChatGPT", "Structure the rewritten prompt for ChatGPT. Lead with the task. Separate longer context from requirements.", "Follow the requested output structure.", "https://chatgpt.com/", "com.openai.chatgpt"),
+        TargetModelProfile("gemini", "Gemini", "Structure the rewritten prompt for Google Gemini. Use direct instructions. Separate examples from the task.", "Keep examples distinct from instructions.", "https://gemini.google.com/app", "com.google.android.apps.bard"),
+        TargetModelProfile("perplexity", "Perplexity", "Structure the rewritten prompt for Perplexity. For search-first tasks, state the scope and request dated sources when freshness matters.", "For research, cite sources with dates when relevant.", "https://www.perplexity.ai/", "ai.perplexity.app.android"),
+        TargetModelProfile("deepseek", "DeepSeek", "Structure the rewritten prompt for DeepSeek. State the goal and checks. Request only the conclusion and key evidence.", "Check the result against the stated criteria.", "https://chat.deepseek.com/", "com.deepseek.chat"),
+        TargetModelProfile("grok", "Grok", "Structure the rewritten prompt for xAI Grok. Distinguish verified claims from speculation when using live posts.", "Separate facts from speculation.", "https://grok.com/", "ai.x.grok"),
+        TargetModelProfile("copilot", "Copilot", "Structure the rewritten prompt for Microsoft Copilot. Group related requirements. Cite web sources when used.", "Cite web sources when used.", "https://copilot.microsoft.com/"),
+        TargetModelProfile("mistral", "Mistral", "Structure the rewritten prompt for Mistral Le Chat. Group related requirements under short headings when needed.", "Group related points.", "https://chat.mistral.ai/chat", "ai.mistral.chat")
     )
 
     val DEFAULT_PROFILES: List<PromptProfile> = listOf(

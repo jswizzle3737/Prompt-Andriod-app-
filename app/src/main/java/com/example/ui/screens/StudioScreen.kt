@@ -38,7 +38,6 @@ import androidx.compose.material.icons.automirrored.outlined.CompareArrows
 import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Clear
@@ -97,6 +96,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -110,11 +110,14 @@ import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.material.icons.automirrored.outlined.Send
+import androidx.compose.material.icons.outlined.Edit
 import com.example.R
 import com.example.domain.DiffViewMode
 import com.example.domain.PromptEngine
 import com.example.domain.PromptVariantOption
 import com.example.domain.ScorerAndDiff
+import com.example.domain.SecretsGuard
 import com.example.domain.TraitResult
 import com.example.model.AppSettings
 import com.example.model.EngineType
@@ -123,6 +126,7 @@ import com.example.model.OptimizationIntensity
 import com.example.model.PromptFramework
 import com.example.model.PromptWorkflow
 import com.example.model.SmartShareBanner
+import com.example.model.TargetModelProfile
 import com.example.ui.components.ClarifyingQuestionsDialog
 import com.example.ui.components.DiffModeSelector
 import com.example.ui.components.DiffSummaryStrip
@@ -139,6 +143,7 @@ import com.example.ui.components.SideBySideDiffPanel
 import com.example.ui.components.StudioQuickNotesSheet
 import com.example.ui.components.VoiceDictationButton
 import com.example.ui.components.copyToClipboard
+import com.example.ui.components.openInAssistant
 import com.example.ui.components.sharePlainText
 import androidx.compose.ui.tooling.preview.Preview
 import com.example.ui.theme.LocalExtendedColors
@@ -204,6 +209,7 @@ fun StudioScreen(
     onToast: (String) -> Unit
 ) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val voiceUnavailable = stringResource(R.string.voice_unavailable)
     val haptic = LocalHapticFeedback.current
     val ext = LocalExtendedColors.current
@@ -214,6 +220,7 @@ fun StudioScreen(
     var showOptions by remember { mutableStateOf(false) }
     var showQuickNotes by remember { mutableStateOf(false) }
     var showMoreActions by remember { mutableStateOf(false) }
+    var showSendToAi by remember { mutableStateOf(false) }
     var showResultDetails by remember { mutableStateOf(false) }
     var showFullScreenDiff by remember { mutableStateOf(false) }
     var clarifyNudgeDismissed by remember { mutableStateOf(false) }
@@ -662,16 +669,16 @@ fun StudioScreen(
                                     Text(stringResource(R.string.action_copy))
                                 }
                                 OutlinedButton(
-                                    onClick = onAcceptResult,
+                                    onClick = { showSendToAi = true },
                                     modifier = Modifier
                                         .weight(1f)
                                         .height(48.dp)
-                                        .testTag("accept_rewrite_button"),
+                                        .testTag("send_to_ai_button"),
                                     shape = MaterialTheme.shapes.medium
                                 ) {
-                                    Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Icon(Icons.AutoMirrored.Outlined.Send, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(8.dp))
-                                    Text("Keep editing")
+                                    Text(stringResource(R.string.action_send_to_ai), maxLines = 1)
                                 }
                             }
                             Row(
@@ -679,9 +686,7 @@ fun StudioScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 ResultAction(Icons.Outlined.BookmarkBorder, "Save", "save_to_library_button") { showSaveDialog = true }
-                                ResultAction(Icons.Outlined.Share, stringResource(R.string.action_share), "share_result_button") {
-                                    sharePlainText(context, state.resultText)
-                                }
+                                ResultAction(Icons.Outlined.Edit, stringResource(R.string.action_edit), "accept_rewrite_button", onClick = onAcceptResult)
                                 ResultAction(Icons.AutoMirrored.Outlined.Undo, "Original", "revert_rewrite_button", onClick = onRevertResult)
                                 ResultAction(Icons.Outlined.Add, stringResource(R.string.action_new_prompt), "new_prompt_button", onClick = onClear)
                             }
@@ -897,6 +902,25 @@ fun StudioScreen(
             onQuickAddAndAttach = onQuickAddAndAttachMemory,
             onOpenFullMemory = onOpenMemory,
             onDismiss = { showQuickNotes = false }
+        )
+    }
+
+    if (showSendToAi) {
+        SendToAiSheet(
+            preferredId = state.selectedTargetProfileId,
+            mayContainSecret = remember(state.resultText) { SecretsGuard.detectSecrets(state.resultText).isNotEmpty() },
+            onSend = { target ->
+                showSendToAi = false
+                copyToClipboard(context, "Optimized Prompt", state.resultText, isSensitive = isSensitiveCopy)
+                if (!openInAssistant(context, target, state.resultText)) {
+                    onToast(resources.getString(R.string.send_to_ai_failed, target.name))
+                }
+            },
+            onShare = {
+                showSendToAi = false
+                sharePlainText(context, state.resultText)
+            },
+            onDismiss = { showSendToAi = false }
         )
     }
 
@@ -1464,6 +1488,63 @@ private fun MoreActionsSheet(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SendToAiSheet(
+    preferredId: String,
+    mayContainSecret: Boolean,
+    onSend: (TargetModelProfile) -> Unit,
+    onShare: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .navigationBarsPadding()
+                .padding(bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Text(stringResource(R.string.action_send_to_ai), style = MaterialTheme.typography.titleLarge)
+            if (mayContainSecret) {
+                Text(
+                    text = stringResource(R.string.send_to_ai_secret_warning),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = LocalExtendedColors.current.danger,
+                    modifier = Modifier.testTag("send_to_ai_secret_warning")
+                )
+            }
+            // The AI picked in Options comes first.
+            PromptEngine.TARGET_PROFILES.sortedByDescending { it.id == preferredId }.chunked(2).forEach { pair ->
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    pair.forEach { target ->
+                        OutlinedButton(
+                            onClick = { onSend(target) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("send_to_${target.id}"),
+                            shape = MaterialTheme.shapes.medium
+                        ) { Text(target.name) }
+                    }
+                }
+            }
+            Text(
+                text = stringResource(R.string.send_to_ai_help),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            TextButton(onClick = onShare, modifier = Modifier.testTag("share_result_button")) {
+                Icon(Icons.Outlined.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(stringResource(R.string.send_to_ai_other))
             }
         }
     }
