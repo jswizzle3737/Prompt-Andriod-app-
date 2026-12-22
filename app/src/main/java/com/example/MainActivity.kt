@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -351,7 +352,10 @@ private fun PromptOptimizerShell(
         Scaffold(
             contentWindowInsets = WindowInsets.safeDrawing,
             containerColor = MaterialTheme.colorScheme.background,
-            snackbarHost = { SnackbarHost(snackbarHostState) },
+            snackbarHost = {
+                // Keep messages clear of the action bar pinned at the bottom of Optimize.
+                SnackbarHost(snackbarHostState, Modifier.padding(bottom = if (currentTab == STUDIO_TAB) 68.dp else 0.dp))
+            },
             topBar = {
                 TopAppBar(
                     colors = TopAppBarDefaults.topAppBarColors(
@@ -425,6 +429,8 @@ private fun PromptOptimizerShell(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
+                    // Otherwise imePadding() counts the tab bar twice and leaves a gap above the keyboard.
+                    .consumeWindowInsets(innerPadding)
             ) {
                 if (useNavRail) {
                     NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
@@ -486,8 +492,7 @@ private fun PromptOptimizerShell(
                                 onCancelStream = viewModel::cancelStudioStream,
                                 onOfflineFallback = viewModel::runOfflineFallback,
                                 onRunWorkflow = viewModel::runWorkflow,
-                                onSaveWorkflow = viewModel::upsertCustomWorkflow,
-                                onDeleteWorkflow = viewModel::deleteWorkflow,
+                                onManageWorkflows = { navigateToTab(SettingsRoute) },
                                 onSaveToLibrary = viewModel::saveCurrentToLibrary,
                                 onSwitchShareToEmail = viewModel::routeShareToEmail,
                                 onDismissShareBanner = viewModel::dismissSmartShare,
