@@ -4,7 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>PromptOptimizer — Web Companion Editor</title>
-  <meta name="description" content="Local-first web companion editor for PromptOptimizer Android and extension bundles: edit prompts, pin widget favorites, manage memory, test variables, and optimize offline.">
+  <meta name="description" content="Local-first web companion editor for PromptOptimizer Android and extension bundles: build multi-step workflows, edit prompts, pin widget favorites, manage memory, and optimize offline.">
+  <meta property="og:title" content="PromptOptimizer — Web Companion Editor">
+  <meta property="og:description" content="Local-first web companion editor for PromptOptimizer Android and extension bundles: build multi-step workflows, edit prompts, pin widget favorites, manage memory, and optimize offline.">
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
@@ -40,6 +42,9 @@
       <p id="statusText" class="status" role="status" aria-live="polite">Ready — local browser workspace active.</p>
     </section>
 
+    <!-- Inline Smart JSON Import Merge Preview (no blocking browser dialogs) -->
+    <section id="importPreviewPanel" class="card import-preview-panel is-hidden" aria-label="Smart import merge preview"></section>
+
     <section class="stats-grid" aria-label="Bundle summary">
       <article class="stat-card">
         <span class="stat-label">Prompt Library</span>
@@ -48,6 +53,10 @@
       <article class="stat-card">
         <span class="stat-label">Pinned (Widget)</span>
         <strong id="statPinned" class="stat-value">0</strong>
+      </article>
+      <article class="stat-card">
+        <span class="stat-label">Workflows</span>
+        <strong id="statWorkflows" class="stat-value">3</strong>
       </article>
       <article class="stat-card">
         <span class="stat-label">Memory Notes</span>
@@ -70,6 +79,7 @@
     <section class="toolbar">
       <div class="tabs" role="tablist" aria-label="Workspace sections">
         <button type="button" class="tab is-active" role="tab" aria-selected="true" data-tab="library">Library</button>
+        <button type="button" class="tab" role="tab" aria-selected="false" data-tab="workflows">Workflows</button>
         <button type="button" class="tab" role="tab" aria-selected="false" data-tab="sandbox">Quick Optimizer</button>
         <button type="button" class="tab" role="tab" aria-selected="false" data-tab="memories">Memory</button>
         <button type="button" class="tab" role="tab" aria-selected="false" data-tab="frameworks">Frameworks</button>
@@ -85,20 +95,36 @@
     <!-- Dynamic Editor Panel (for Create / Edit on active tab) -->
     <section id="editorPanel" class="card editor-panel is-hidden" aria-label="Item editor"></section>
 
-    <!-- Offline Quick Optimizer Sandbox -->
+    <!-- Offline Quick Optimizer Sandbox + Multi-Step Workflow Runner + Word Diff -->
     <section id="sandboxPanel" class="card sandbox-panel is-hidden" aria-label="Offline Prompt Optimizer Sandbox">
       <div class="card-head">
         <div>
-          <h2>Offline Prompt Optimizer &amp; Quality Scorer</h2>
-          <p class="hint">Score any prompt draft locally, apply a framework structure, and save straight to your Library.</p>
+          <h2>Offline Prompt Optimizer &amp; Workflow Runner</h2>
+          <p class="hint">Score drafts locally, run single frameworks or chained multi-step workflows, inspect word-level diffs, and save straight to your Library.</p>
         </div>
         <span id="sandboxScoreBadge" class="score-badge">Score —</span>
+      </div>
+
+      <div class="mode-bar">
+        <div class="segmented-control" role="group" aria-label="Optimization mode">
+          <button id="sandboxModeFramework" type="button" class="seg-btn is-active" aria-pressed="true">Framework</button>
+          <button id="sandboxModeWorkflow" type="button" class="seg-btn" aria-pressed="false">Multi-Step Workflow</button>
+        </div>
+        <button id="sandboxSeedBtn" type="button" class="btn btn-secondary btn-sm">Load Sample Draft</button>
+      </div>
+
+      <div id="sandboxWorkflowBar" class="workflow-bar is-hidden">
+        <label class="field-label" for="sandboxWorkflow">Active Workflow</label>
+        <div class="workflow-bar-row">
+          <select id="sandboxWorkflow" class="select-input" aria-label="Select multi-step workflow"></select>
+          <div id="sandboxWorkflowSteps" class="chip-row" aria-label="Workflow steps"></div>
+        </div>
       </div>
 
       <div class="sandbox-grid">
         <div class="field-group">
           <label class="field-label" for="sandboxDraft">Draft Prompt</label>
-          <textarea id="sandboxDraft" rows="6" maxlength="10000" placeholder="Write or paste a rough prompt to score and optimize..."></textarea>
+          <textarea id="sandboxDraft" rows="5" maxlength="10000" placeholder="Write or paste a rough prompt to score and optimize..."></textarea>
           <div id="sandboxTraits" class="chip-row"></div>
           <div class="form-actions">
             <select id="sandboxFramework" class="select-input" aria-label="Select optimization framework"></select>
@@ -108,12 +134,20 @@
 
         <div class="field-group">
           <label class="field-label" for="sandboxOutput">Optimized Output</label>
-          <textarea id="sandboxOutput" rows="6" maxlength="16000" placeholder="Your structured prompt will appear here..."></textarea>
+          <textarea id="sandboxOutput" rows="5" maxlength="16000" placeholder="Your structured prompt will appear here..."></textarea>
           <div class="form-actions">
             <button id="sandboxCopyBtn" type="button" class="btn btn-secondary">Copy Result</button>
             <button id="sandboxSaveBtn" type="button" class="btn btn-primary">Save to Library</button>
           </div>
         </div>
+      </div>
+
+      <div id="sandboxDiffPanel" class="diff-panel is-hidden" aria-label="Word-level diff preview">
+        <div class="diff-head">
+          <strong class="diff-title">Word-Level Diff</strong>
+          <span id="sandboxDiffStats" class="diff-stats"></span>
+        </div>
+        <div id="sandboxDiffBody" class="diff-body"></div>
       </div>
     </section>
 
@@ -125,13 +159,13 @@
 
     <section class="card info-card">
       <h2>Android Sync Workflow (<code>BackupBundleV2</code>)</h2>
-      <p class="hint">Star prompts here to add the <code>Favorite</code> label — after importing on Android via <strong>Settings &rarr; Backup &amp; Extension Portability &rarr; Import JSON</strong>, starred prompts automatically pin to your Android Home Screen Widget.</p>
+      <p class="hint">Build custom multi-step workflows (<code>promptcraft_workflows</code>) and star prompts here to add the <code>Favorite</code> label — after importing on Android via <strong>Settings &rarr; Backup &rarr; Import</strong>, your workflows appear in Studio &amp; Settings and starred prompts automatically pin to your Android Home Screen Widget.</p>
       <p class="deploy-note">Deploy hosting anytime with: <code>firebase deploy --only hosting --project prompt-e0dc6</code></p>
     </section>
   </main>
 
   <footer class="footer">
-    <span>PromptOptimizer Companion &middot; Firebase Project <code>prompt-e0dc6</code> &middot; Android Package <code>com.aistudio.promptoptimizer.qxvmkp</code></span>
+    <span>PromptOptimizer Companion &middot; 100% Local-First Workspace &middot; Android &amp; Extension BackupBundleV2</span>
   </footer>
 
   <script src="/app.js" type="module"></script>

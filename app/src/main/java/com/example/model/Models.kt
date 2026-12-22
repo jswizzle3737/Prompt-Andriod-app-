@@ -92,7 +92,8 @@ data class PromptProfile(
 data class PromptWorkflow(
     val id: String,
     val name: String,
-    val steps: List<String>
+    val steps: List<String>,
+    val isDefault: Boolean = false
 )
 
 @Serializable

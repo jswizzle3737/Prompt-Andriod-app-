@@ -30,9 +30,11 @@ import androidx.compose.material.icons.outlined.Clear
 import androidx.compose.material.icons.outlined.CloudQueue
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Upload
 import androidx.compose.material.icons.outlined.Visibility
@@ -84,9 +86,11 @@ import com.example.model.AppSettings
 import com.example.model.BackupConflictStrategy
 import com.example.model.EngineType
 import com.example.model.PromptFramework
+import com.example.model.PromptWorkflow
 import com.example.model.ProviderApiKeys
 import com.example.model.ProviderSettings
 import androidx.compose.ui.tooling.preview.Preview
+import com.example.ui.components.WorkflowBuilderDialog
 import com.example.ui.theme.LocalExtendedColors
 import com.example.ui.theme.PromptOptimizerTheme
 import com.example.BuildConfig
@@ -127,6 +131,7 @@ fun SettingsScreen(
     settings: AppSettings,
     apiKeys: ProviderApiKeys,
     frameworks: List<PromptFramework>,
+    workflows: List<PromptWorkflow>,
     connectionTestStatus: String?,
     memoryProjectCount: Int,
     memoryNoteCount: Int,
@@ -148,6 +153,9 @@ fun SettingsScreen(
     onSaveFramework: (PromptFramework) -> Unit,
     onDeleteFramework: (String) -> Unit,
     onResetFrameworks: () -> Unit,
+    onSaveWorkflow: (PromptWorkflow) -> Unit,
+    onDeleteWorkflow: (String) -> Unit,
+    onResetWorkflows: () -> Unit,
     onExportBackupJson: suspend (passphrase: String?) -> String,
     onIsEncryptedBackup: (rawText: String) -> Boolean,
     onPreviewBackupJson: suspend (rawText: String, strategy: BackupConflictStrategy, passphrase: String?) -> Result<BackupMergePreview>,
@@ -165,9 +173,12 @@ fun SettingsScreen(
     var providerDraft by remember { mutableStateOf(settings.provider) }
     var keysDraft by remember { mutableStateOf(apiKeys) }
     var showAddFrameworkDialog by remember { mutableStateOf(false) }
+    var showWorkflowBuilderDialog by remember { mutableStateOf(false) }
+    var editingWorkflow by remember { mutableStateOf<PromptWorkflow?>(null) }
     var showClearHistoryConfirm by remember { mutableStateOf(false) }
     var showModelField by remember { mutableStateOf(false) }
     var showFrameworks by remember { mutableStateOf(false) }
+    var showWorkflows by remember { mutableStateOf(false) }
     val spacing = LocalSpacing.current
 
     // SAF Backup Export/Import Dialog States
@@ -571,6 +582,72 @@ fun SettingsScreen(
                 }
             }
 
+            // 7b. Multi-step workflows
+            SettingsSection(icon = Icons.Outlined.PlayArrow, title = "Multi-step workflows") {
+                ExpandableRow(
+                    title = "${workflows.size} workflows",
+                    expanded = showWorkflows,
+                    onToggle = { showWorkflows = !showWorkflows },
+                    tag = "settings_workflows_toggle"
+                )
+                AnimatedVisibility(visible = showWorkflows) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        workflows.forEach { wf ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(wf.name, style = MaterialTheme.typography.titleSmall)
+                                    Text(
+                                        text = wf.steps.joinToString(" → ") { PromptEngine.quickActionLabel(it) },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                if (!wf.isDefault) {
+                                    IconButton(
+                                        onClick = {
+                                            editingWorkflow = wf
+                                            showWorkflowBuilderDialog = true
+                                        }
+                                    ) {
+                                        Icon(
+                                            Icons.Outlined.Edit,
+                                            contentDescription = "Edit ${wf.name}",
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    IconButton(onClick = { onDeleteWorkflow(wf.id) }) {
+                                        Icon(
+                                            Icons.Outlined.DeleteOutline,
+                                            contentDescription = "Delete ${wf.name}",
+                                            tint = MaterialTheme.colorScheme.error
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = {
+                                    editingWorkflow = null
+                                    showWorkflowBuilderDialog = true
+                                },
+                                modifier = Modifier.testTag("settings_new_workflow_button")
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("New workflow")
+                            }
+                            TextButton(onClick = onResetWorkflows) { Text("Reset to defaults") }
+                        }
+                    }
+                }
+            }
+
             // 8. Help
             SettingsSection(icon = Icons.AutoMirrored.Outlined.HelpOutline, title = "Help") {
                 NavRow("Starter prompts", "Ready-made prompts to add to your Library.", onOpenStarterPacks, "settings_open_starter_packs")
@@ -606,7 +683,7 @@ fun SettingsScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "Includes saved prompts, memory notes, email styles, structures and history. API keys are left out.",
+                        text = "Includes saved prompts, memory notes, workflows, email styles, structures and history. API keys are left out.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -862,8 +939,9 @@ fun SettingsScreen(
                             onImportBackupJson(raw, selectedStrategy, passphrase.ifBlank { null })
                                 .onSuccess { sum ->
                                     pendingImportRaw = null
+                                    val wfNote = if (sum.workflowsImported > 0) ", ${sum.workflowsImported} workflows" else ""
                                     onToast(
-                                        "Imported ${sum.libraryImported} prompts, ${sum.memoryEntriesImported} memories, ${sum.frameworksImported} structures (${sum.skippedCount} skipped)"
+                                        "Imported ${sum.libraryImported} prompts, ${sum.memoryEntriesImported} memories, ${sum.frameworksImported} structures$wfNote (${sum.skippedCount} skipped)"
                                     )
                                 }
                                 .onFailure { err ->
@@ -891,6 +969,18 @@ fun SettingsScreen(
                 showAddFrameworkDialog = false
             },
             onDismiss = { showAddFrameworkDialog = false }
+        )
+    }
+
+    if (showWorkflowBuilderDialog) {
+        WorkflowBuilderDialog(
+            initialWorkflow = editingWorkflow,
+            onSave = onSaveWorkflow,
+            onDelete = if (editingWorkflow != null && editingWorkflow?.isDefault == false) onDeleteWorkflow else null,
+            onDismiss = {
+                showWorkflowBuilderDialog = false
+                editingWorkflow = null
+            }
         )
     }
 }
@@ -1196,6 +1286,7 @@ private fun SettingsScreenLightPreview() {
             settings = previewSettings,
             apiKeys = ProviderApiKeys(),
             frameworks = PromptEngine.DEFAULT_FRAMEWORKS,
+            workflows = PromptEngine.DEFAULT_WORKFLOWS,
             connectionTestStatus = null,
             memoryProjectCount = 2,
             memoryNoteCount = 5,
@@ -1217,6 +1308,9 @@ private fun SettingsScreenLightPreview() {
             onSaveFramework = {},
             onDeleteFramework = {},
             onResetFrameworks = {},
+            onSaveWorkflow = {},
+            onDeleteWorkflow = {},
+            onResetWorkflows = {},
             onExportBackupJson = { "{}" },
             onIsEncryptedBackup = { false },
             onPreviewBackupJson = { _, _, _ ->
@@ -1247,6 +1341,7 @@ private fun SettingsScreenDarkPreview() {
             settings = previewSettings,
             apiKeys = ProviderApiKeys(),
             frameworks = PromptEngine.DEFAULT_FRAMEWORKS,
+            workflows = PromptEngine.DEFAULT_WORKFLOWS,
             connectionTestStatus = "Connected (42 ms)",
             memoryProjectCount = 3,
             memoryNoteCount = 8,
@@ -1268,6 +1363,9 @@ private fun SettingsScreenDarkPreview() {
             onSaveFramework = {},
             onDeleteFramework = {},
             onResetFrameworks = {},
+            onSaveWorkflow = {},
+            onDeleteWorkflow = {},
+            onResetWorkflows = {},
             onExportBackupJson = { "{}" },
             onIsEncryptedBackup = { false },
             onPreviewBackupJson = { _, _, _ ->

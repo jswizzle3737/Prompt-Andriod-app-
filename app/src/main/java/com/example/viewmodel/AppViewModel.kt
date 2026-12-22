@@ -42,6 +42,7 @@ import com.example.model.MemoryProject
 import com.example.model.OptimizationIntensity
 import com.example.model.PromptFramework
 import com.example.model.PromptVersion
+import com.example.model.PromptWorkflow
 import com.example.model.ProviderApiKeys
 import com.example.model.ProviderSettings
 import com.example.model.SmartShareBanner
@@ -151,6 +152,9 @@ class AppViewModel(
 
     val emailStyles: StateFlow<List<EmailStylePreset>> = repository.emailStyles
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), EmailEngine.DEFAULT_STYLE_PRESETS)
+
+    val workflows: StateFlow<List<PromptWorkflow>> = repository.workflows
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), PromptEngine.DEFAULT_WORKFLOWS)
 
     val analytics: StateFlow<PromptAnalyticsSummary> = combine(history, library, memories) { hist, lib, mem ->
         withContext(Dispatchers.Default) {
@@ -903,7 +907,6 @@ class AppViewModel(
     }
 
     fun runWorkflow(workflowId: String) {
-        val workflow = PromptEngine.DEFAULT_WORKFLOWS.find { it.id == workflowId } ?: return
         val state = _studio.value
         val initial = state.draft.trim()
         if (initial.isEmpty()) {
@@ -913,27 +916,90 @@ class AppViewModel(
         val attached = memories.value.filter { it.id in state.attachedMemoryIds && !it.isPrivate }.take(3)
         cancelStudioStream()
         studioStreamJob = viewModelScope.launch {
-            _studio.update { it.copy(isOptimizing = true, isStreaming = false, errorMessage = null, canFallbackOffline = false) }
-            val (currentText, lastFw) = withContext(Dispatchers.Default) {
-                var text = initial
-                var fw = frameworks.value.first()
-                for ((stepIndex, step) in workflow.steps.withIndex()) {
-                    val req = OptimizationRequest(
-                        draft = text,
-                        frameworkId = state.selectedFrameworkId,
-                        modeId = state.selectedModeId,
-                        intensity = state.selectedIntensity,
-                        targetProfileId = state.selectedTargetProfileId,
-                        profileId = state.selectedProfileId,
-                        quickActionId = step,
-                        outputLanguage = state.outputLanguage,
-                        attachedMemories = if (stepIndex == workflow.steps.lastIndex) attached else emptyList() // early steps (shorten/grammar) ignore notes
-                    )
-                    val pair = PromptEngine.generateOfflineOptimization(req, frameworks.value)
-                    text = pair.first
-                    fw = pair.second
+            val allWorkflows = workflows.value.ifEmpty { PromptEngine.DEFAULT_WORKFLOWS }
+            val workflow = allWorkflows.find { it.id == workflowId }
+                ?: repository.workflows.first().find { it.id == workflowId }
+                ?: return@launch
+            if (workflow.steps.isEmpty()) return@launch
+
+            val currentSettings = settings.value
+            val engine = EngineType.fromId(currentSettings.engineId)
+            val apiKeysSnapshot = if (engine != EngineType.OFFLINE) repository.getApiKeys() else ProviderApiKeys()
+
+            _studio.update {
+                it.copy(
+                    isOptimizing = true,
+                    isStreaming = false,
+                    errorMessage = null,
+                    canFallbackOffline = false,
+                    statusNotice = "Running ${workflow.name} (${workflow.steps.size} steps)…"
+                )
+            }
+
+            var currentText = initial
+            var lastFw = frameworks.value.firstOrNull() ?: PromptEngine.DEFAULT_FRAMEWORKS.first()
+            var usedLive = false
+            var fellBackOffline = false
+            var maskedAny = false
+
+            for ((stepIndex, step) in workflow.steps.withIndex()) {
+                val stepLabel = PromptEngine.quickActionLabel(step)
+                _studio.update {
+                    it.copy(statusNotice = "Step ${stepIndex + 1}/${workflow.steps.size}: $stepLabel…")
                 }
-                text to fw
+                val req = OptimizationRequest(
+                    draft = currentText,
+                    frameworkId = state.selectedFrameworkId,
+                    modeId = state.selectedModeId,
+                    intensity = state.selectedIntensity,
+                    targetProfileId = state.selectedTargetProfileId,
+                    profileId = state.selectedProfileId,
+                    quickActionId = step,
+                    outputLanguage = state.outputLanguage,
+                    attachedMemories = if (stepIndex == workflow.steps.lastIndex) attached else emptyList()
+                )
+
+                if (engine != EngineType.OFFLINE && !fellBackOffline) {
+                    val (sysPrompt, userMsg, resolvedFw) = withContext(Dispatchers.Default) {
+                        PromptEngine.buildProviderPrompts(req, frameworks.value)
+                    }
+                    when (val res = providerClient.generateOnce(
+                        engine = engine,
+                        settings = currentSettings.provider,
+                        apiKeys = apiKeysSnapshot,
+                        systemPrompt = sysPrompt,
+                        userMessage = userMsg,
+                        maskPii = currentSettings.maskPiiBeforeSending
+                    )) {
+                        is ProviderResult.Success -> {
+                            currentText = res.text
+                            lastFw = resolvedFw
+                            usedLive = true
+                            if (res.maskedPii) maskedAny = true
+                        }
+                        is ProviderResult.Error -> {
+                            fellBackOffline = true
+                            val pair = withContext(Dispatchers.Default) {
+                                PromptEngine.generateOfflineOptimization(req, frameworks.value)
+                            }
+                            currentText = pair.first
+                            lastFw = pair.second
+                        }
+                    }
+                } else {
+                    val pair = withContext(Dispatchers.Default) {
+                        PromptEngine.generateOfflineOptimization(req, frameworks.value)
+                    }
+                    currentText = pair.first
+                    lastFw = pair.second
+                }
+            }
+
+            val stepTrail = workflow.steps.joinToString(" → ") { PromptEngine.quickActionLabel(it) }
+            val modeSuffix = when {
+                usedLive && fellBackOffline -> " (${engine.label} + offline fallback)"
+                usedLive -> " via ${engine.label}"
+                else -> " (offline)"
             }
             finalizeStudioResult(
                 originalDraft = initial,
@@ -941,9 +1007,9 @@ class AppViewModel(
                 resolvedFw = lastFw,
                 engineLabel = "Workflow (${workflow.steps.size} steps)",
                 quickActionId = workflow.name,
-                notice = "Completed workflow: ${workflow.steps.joinToString(" → ")}",
-                maskedPii = false,
-                saveHistory = settings.value.saveHistory
+                notice = "Completed ${workflow.name}: $stepTrail$modeSuffix",
+                maskedPii = maskedAny,
+                saveHistory = currentSettings.saveHistory
             )
         }
     }
@@ -1770,6 +1836,28 @@ class AppViewModel(
         viewModelScope.launch {
             repository.resetFrameworks()
             showToast("Default structures restored")
+        }
+    }
+
+    fun upsertCustomWorkflow(workflow: PromptWorkflow) {
+        viewModelScope.launch {
+            runCatching { repository.upsertWorkflow(workflow) }
+                .onSuccess { saved -> showToast("Saved workflow \"${saved.name}\"") }
+                .onFailure { err -> showToast(err.message ?: "Could not save workflow") }
+        }
+    }
+
+    fun deleteWorkflow(id: String) {
+        viewModelScope.launch {
+            repository.deleteWorkflow(id)
+            showToast("Workflow removed")
+        }
+    }
+
+    fun resetDefaultWorkflows() {
+        viewModelScope.launch {
+            repository.resetWorkflows()
+            showToast("Default workflows restored")
         }
     }
 

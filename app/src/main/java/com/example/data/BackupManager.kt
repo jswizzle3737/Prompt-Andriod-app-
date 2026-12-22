@@ -8,6 +8,7 @@ import com.example.model.LibraryEntry
 import com.example.model.MemoryEntry
 import com.example.model.MemoryProject
 import com.example.model.PromptFramework
+import com.example.model.PromptWorkflow
 import com.example.security.SecureKeyVault
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -30,6 +31,7 @@ data class BackupBundleV2(
     val includesApiKeys: Boolean = false,
     @SerialName("promptcraft_library") val library: List<LibraryEntry> = emptyList(),
     @SerialName("promptcraft_frameworks") val frameworks: List<PromptFramework> = emptyList(),
+    @SerialName("promptcraft_workflows") val workflows: List<PromptWorkflow> = emptyList(),
     val memoryProjects: List<MemoryProject> = emptyList(),
     val memoryEntries: List<MemoryEntry> = emptyList(),
     val emailStyles: List<EmailStylePreset> = emptyList(),
@@ -43,7 +45,8 @@ data class ImportSummary(
     val frameworksImported: Int,
     val emailStylesImported: Int,
     val historyImported: Int,
-    val skippedCount: Int
+    val skippedCount: Int,
+    val workflowsImported: Int = 0
 )
 
 data class BackupCategoryPreview(
@@ -113,7 +116,8 @@ object BackupManager {
             val decoded = json.decodeFromString<BackupBundleV2>(plain)
             if (decoded.library.isNotEmpty() || decoded.memoryProjects.isNotEmpty() ||
                 decoded.memoryEntries.isNotEmpty() || decoded.frameworks.isNotEmpty() ||
-                decoded.emailStyles.isNotEmpty() || decoded.history.isNotEmpty()
+                decoded.workflows.isNotEmpty() || decoded.emailStyles.isNotEmpty() ||
+                decoded.history.isNotEmpty()
             ) {
                 return decoded
             }
@@ -210,9 +214,28 @@ object BackupManager {
             }
         }
 
+        val wfArr = root["promptcraft_workflows"]?.jsonArray ?: root["workflows"]?.jsonArray
+        val parsedWorkflows = wfArr?.mapNotNull { elem ->
+            runCatching {
+                val obj = elem.jsonObject
+                val id = obj["id"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty().ifBlank { "wf_${UUID.randomUUID().toString().take(8)}" }
+                val name = obj["name"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                val rawSteps = obj["steps"]?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull } ?: emptyList()
+                val cleanSteps = PromptEngine.sanitizeWorkflowSteps(rawSteps)
+                if (name.isEmpty() || cleanSteps.isEmpty()) return@mapNotNull null
+                PromptWorkflow(
+                    id = id,
+                    name = name,
+                    steps = cleanSteps,
+                    isDefault = obj["isDefault"]?.jsonPrimitive?.booleanOrNull == true
+                )
+            }.getOrNull()
+        } ?: emptyList()
+
         return BackupBundleV2(
             library = parsedLibrary,
             frameworks = parsedFrameworks,
+            workflows = parsedWorkflows,
             memoryProjects = parsedProjects,
             memoryEntries = parsedMemories,
             emailStyles = styles
@@ -244,7 +267,8 @@ object BackupManager {
         existingFrameworkIds: Set<String>,
         existingStyleIds: Set<String>,
         existingHistoryIds: Set<String>,
-        strategy: BackupConflictStrategy
+        strategy: BackupConflictStrategy,
+        existingWorkflowIds: Set<String> = emptySet()
     ): BackupMergePreview {
         fun countCategory(
             label: String,
@@ -300,6 +324,7 @@ object BackupManager {
         val memoryPreview = BackupCategoryPreview("Memories", memNew, memOverwrite, memDuplicate, memSkipped)
 
         val frameworkPreview = countCategory("Structures", bundle.frameworks.map { it.id }, existingFrameworkIds)
+        val workflowPreview = countCategory("Workflows", bundle.workflows.map { it.id }, existingWorkflowIds)
         val stylePreview = countCategory("Email styles", bundle.emailStyles.map { it.id }, existingStyleIds)
         val historyPreview = countCategory("History", bundle.history.map { it.id }, existingHistoryIds)
 
@@ -308,6 +333,7 @@ object BackupManager {
             projectPreview,
             memoryPreview,
             frameworkPreview,
+            workflowPreview,
             stylePreview,
             historyPreview
         ).filter { it.incomingCount > 0 }

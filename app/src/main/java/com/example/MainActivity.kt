@@ -206,6 +206,7 @@ private fun PromptOptimizerShell(
     val studioState by viewModel.studio.collectAsStateWithLifecycle()
     val emailState by viewModel.email.collectAsStateWithLifecycle()
     val frameworks by viewModel.frameworks.collectAsStateWithLifecycle()
+    val workflows by viewModel.workflows.collectAsStateWithLifecycle()
     val allLibrary by viewModel.library.collectAsStateWithLifecycle()
     val filteredLibrary by viewModel.filteredLibrary.collectAsStateWithLifecycle()
     val libraryQuery by viewModel.libraryQuery.collectAsStateWithLifecycle()
@@ -448,6 +449,7 @@ private fun PromptOptimizerShell(
                                 state = studioState,
                                 settings = settings,
                                 frameworks = frameworks,
+                                workflows = workflows,
                                 memoryProjects = projects,
                                 attachableMemories = attachable,
                                 privateMemoryCount = privateCount,
@@ -473,6 +475,8 @@ private fun PromptOptimizerShell(
                                 onCancelStream = viewModel::cancelStudioStream,
                                 onOfflineFallback = viewModel::runOfflineFallback,
                                 onRunWorkflow = viewModel::runWorkflow,
+                                onSaveWorkflow = viewModel::upsertCustomWorkflow,
+                                onDeleteWorkflow = viewModel::deleteWorkflow,
                                 onSaveToLibrary = viewModel::saveCurrentToLibrary,
                                 onSwitchShareToEmail = viewModel::routeShareToEmail,
                                 onDismissShareBanner = viewModel::dismissSmartShare,
@@ -571,6 +575,7 @@ private fun PromptOptimizerShell(
                                 settings = settings,
                                 apiKeys = apiKeys,
                                 frameworks = frameworks,
+                                workflows = workflows,
                                 connectionTestStatus = connectionTestStatus,
                                 memoryProjectCount = projects.size,
                                 memoryNoteCount = allMemories.size,
@@ -592,6 +597,9 @@ private fun PromptOptimizerShell(
                                 onSaveFramework = viewModel::upsertCustomFramework,
                                 onDeleteFramework = viewModel::deleteFramework,
                                 onResetFrameworks = viewModel::resetDefaultFrameworks,
+                                onSaveWorkflow = viewModel::upsertCustomWorkflow,
+                                onDeleteWorkflow = viewModel::deleteWorkflow,
+                                onResetWorkflows = viewModel::resetDefaultWorkflows,
                                 onExportBackupJson = viewModel::exportBackupJson,
                                 onIsEncryptedBackup = viewModel::isEncryptedBackup,
                                 onPreviewBackupJson = viewModel::previewBackupImport,

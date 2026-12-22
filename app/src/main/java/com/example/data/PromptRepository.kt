@@ -28,6 +28,7 @@ import com.example.model.LibraryEntry
 import com.example.model.MemoryEntry
 import com.example.model.MemoryProject
 import com.example.model.PromptFramework
+import com.example.model.PromptWorkflow
 import com.example.model.ProviderApiKeys
 import com.example.security.SecureKeyVault
 import com.example.widget.PromptHomeWidgetProvider
@@ -58,6 +59,7 @@ class PromptRepository(
     private val context: Context = context.applicationContext
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val settingsKey = stringPreferencesKey("app_settings_v1")
+    private val customWorkflowsKey = stringPreferencesKey("custom_workflows_v1")
 
     private val _apiKeys = MutableStateFlow(ProviderApiKeys())
     val apiKeys: StateFlow<ProviderApiKeys> = _apiKeys.asStateFlow()
@@ -66,6 +68,11 @@ class PromptRepository(
         val raw = prefs[settingsKey]
         if (raw.isNullOrBlank()) AppSettings()
         else runCatching { json.decodeFromString<AppSettings>(raw) }.getOrDefault(AppSettings())
+    }
+
+    val workflows: Flow<List<PromptWorkflow>> = context.dataStore.data.map { prefs ->
+        val custom = decodeCustomWorkflows(prefs[customWorkflowsKey])
+        mergeWorkflows(custom)
     }
 
     val frameworks: Flow<List<PromptFramework>> = db.frameworkDao().observeAll().map { list ->
@@ -465,6 +472,72 @@ class PromptRepository(
         db.memoryDao().getMemoryById(id)?.toModel()
     }
 
+    // --- Custom Multi-Step Workflows (DataStore-backed, 100% local-first) ---
+    private fun decodeCustomWorkflows(raw: String?): List<PromptWorkflow> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            json.decodeFromString<List<PromptWorkflow>>(raw).mapNotNull { wf ->
+                val cleanName = wf.name.trim()
+                val cleanSteps = PromptEngine.sanitizeWorkflowSteps(wf.steps)
+                if (cleanName.isEmpty() || cleanSteps.isEmpty()) null
+                else wf.copy(name = cleanName, steps = cleanSteps)
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun mergeWorkflows(custom: List<PromptWorkflow>): List<PromptWorkflow> {
+        val customById = custom.associateBy { it.id }
+        val defaultIds = PromptEngine.DEFAULT_WORKFLOWS.map { it.id }.toSet()
+        val defaults = PromptEngine.DEFAULT_WORKFLOWS.map { def ->
+            customById[def.id]?.copy(isDefault = true) ?: def
+        }
+        val extras = custom.filter { it.id !in defaultIds }.map { it.copy(isDefault = false) }
+        return defaults + extras
+    }
+
+    private suspend fun getCurrentCustomWorkflows(): List<PromptWorkflow> = withContext(Dispatchers.IO) {
+        decodeCustomWorkflows(context.dataStore.data.first()[customWorkflowsKey])
+    }
+
+    suspend fun upsertWorkflow(workflow: PromptWorkflow): PromptWorkflow = withContext(Dispatchers.IO) {
+        val cleanName = workflow.name.trim()
+        val cleanSteps = PromptEngine.sanitizeWorkflowSteps(workflow.steps)
+        require(cleanName.isNotEmpty()) { "Workflow name is required." }
+        require(cleanSteps.isNotEmpty()) { "Add at least one optimization step." }
+
+        val defaultIds = PromptEngine.DEFAULT_WORKFLOWS.map { it.id }.toSet()
+        val resolvedId = when {
+            workflow.id.isBlank() || workflow.id in defaultIds -> "wf-${UUID.randomUUID().toString().take(8)}"
+            else -> workflow.id.trim()
+        }
+        val normalized = PromptWorkflow(
+            id = resolvedId,
+            name = cleanName,
+            steps = cleanSteps,
+            isDefault = false
+        )
+        context.dataStore.edit { prefs ->
+            val current = decodeCustomWorkflows(prefs[customWorkflowsKey]).toMutableList()
+            val idx = current.indexOfFirst { it.id == normalized.id }
+            if (idx >= 0) current[idx] = normalized else current.add(normalized)
+            prefs[customWorkflowsKey] = json.encodeToString(current)
+        }
+        normalized
+    }
+
+    suspend fun deleteWorkflow(id: String) = withContext(Dispatchers.IO) {
+        context.dataStore.edit { prefs ->
+            val updated = decodeCustomWorkflows(prefs[customWorkflowsKey]).filterNot { it.id == id }
+            prefs[customWorkflowsKey] = json.encodeToString(updated)
+        }
+    }
+
+    suspend fun resetWorkflows() = withContext(Dispatchers.IO) {
+        context.dataStore.edit { prefs ->
+            prefs.remove(customWorkflowsKey)
+        }
+    }
+
     // --- SAF Lossless Backup Export & Import ---
     suspend fun exportBackupJson(passphrase: String? = null): String = withContext(Dispatchers.IO) {
         val bundle = BackupBundleV2(
@@ -473,6 +546,7 @@ class PromptRepository(
             includesApiKeys = false,
             library = db.libraryDao().getAll().map { it.toModel() },
             frameworks = db.frameworkDao().getAll().map { it.toModel() },
+            workflows = getCurrentCustomWorkflows(),
             memoryProjects = db.memoryDao().getAllProjects().map { it.toModel() },
             memoryEntries = db.memoryDao().getAllMemories().map { it.toModel() },
             emailStyles = db.emailStyleDao().getAll().map { it.toModel() },
@@ -489,6 +563,10 @@ class PromptRepository(
         passphrase: String? = null
     ): BackupMergePreview = withContext(Dispatchers.IO) {
         val bundle = BackupManager.parseBundle(rawText, vault, passphrase)
+        val existingWorkflowIds = (
+            PromptEngine.DEFAULT_WORKFLOWS.map { it.id } +
+                getCurrentCustomWorkflows().map { it.id }
+            ).toSet()
         BackupManager.previewMerge(
             bundle = bundle,
             existingLibraryIds = db.libraryDao().getAll().map { it.id }.toSet(),
@@ -497,7 +575,8 @@ class PromptRepository(
             existingFrameworkIds = db.frameworkDao().getAll().map { it.id }.toSet(),
             existingStyleIds = db.emailStyleDao().getAll().map { it.id }.toSet(),
             existingHistoryIds = db.historyDao().getAll().map { it.id }.toSet(),
-            strategy = strategy
+            strategy = strategy,
+            existingWorkflowIds = existingWorkflowIds
         )
     }
 
@@ -508,95 +587,134 @@ class PromptRepository(
     ): ImportSummary = withContext(Dispatchers.IO) {
         val bundle = BackupManager.parseBundle(rawText, vault, passphrase)
         // One transaction: a failure mid-import rolls back instead of leaving half a backup applied.
-        val summary = db.withTransaction {
-        var libCount = 0
-        var projCount = 0
-        var memCount = 0
-        var fwCount = 0
-        var styleCount = 0
-        var histCount = 0
-        var skipped = 0
+        val dbSummary = db.withTransaction {
+            var libCount = 0
+            var projCount = 0
+            var memCount = 0
+            var fwCount = 0
+            var styleCount = 0
+            var histCount = 0
+            var skipped = 0
 
-        val existingLibIds = db.libraryDao().getAll().associateBy { it.id }
-        for (entry in bundle.library) {
-            val existing = existingLibIds[entry.id]
-            val targetId = BackupManager.resolveConflictId(entry.id, existing != null, strategy)
-            if (targetId == null) {
-                skipped++
-            } else {
-                val entity = entry.copy(id = targetId).toEntity(rowId = if (targetId == existing?.id) existing.rowId else 0)
-                db.libraryDao().insert(entity)
-                libCount++
+            val existingLibIds = db.libraryDao().getAll().associateBy { it.id }
+            for (entry in bundle.library) {
+                val existing = existingLibIds[entry.id]
+                val targetId = BackupManager.resolveConflictId(entry.id, existing != null, strategy)
+                if (targetId == null) {
+                    skipped++
+                } else {
+                    val entity = entry.copy(id = targetId).toEntity(rowId = if (targetId == existing?.id) existing.rowId else 0)
+                    db.libraryDao().insert(entity)
+                    libCount++
+                }
+            }
+
+            val existingProjIds = db.memoryDao().getAllProjects().map { it.id }.toSet()
+            val projectIdMap = HashMap<String, String>()
+            for (proj in bundle.memoryProjects) {
+                val targetId = BackupManager.resolveConflictId(proj.id, proj.id in existingProjIds, strategy)
+                if (targetId == null) {
+                    projectIdMap[proj.id] = proj.id
+                    skipped++
+                } else {
+                    projectIdMap[proj.id] = targetId
+                    db.memoryDao().insertProject(proj.copy(id = targetId).toEntity())
+                    projCount++
+                }
+            }
+
+            val existingMems = db.memoryDao().getAllMemories().associateBy { it.id }
+            for (mem in bundle.memoryEntries) {
+                val existing = existingMems[mem.id]
+                val targetId = BackupManager.resolveConflictId(mem.id, existing != null, strategy)
+                val resolvedProject = projectIdMap[mem.projectId] ?: mem.projectId
+                // A memory whose project exists nowhere would be saved but never shown.
+                if (targetId == null || resolvedProject !in existingProjIds && resolvedProject !in projectIdMap.values) {
+                    skipped++
+                } else {
+                    val entity = mem.copy(id = targetId, projectId = resolvedProject)
+                        .toEntity(rowId = if (targetId == existing?.id) existing.rowId else 0)
+                    db.memoryDao().insertMemory(entity)
+                    memCount++
+                }
+            }
+
+            val existingFws = db.frameworkDao().getAll().associateBy { it.id }
+            var fwOrder = existingFws.size
+            for (fw in bundle.frameworks) {
+                val exists = existingFws.containsKey(fw.id)
+                val targetId = BackupManager.resolveConflictId(fw.id, exists, strategy)
+                if (targetId == null) {
+                    skipped++
+                } else {
+                    db.frameworkDao().insert(fw.copy(id = targetId).toEntity(fwOrder++))
+                    fwCount++
+                }
+            }
+
+            val existingStyles = db.emailStyleDao().getAll().associateBy { it.id }
+            for (style in bundle.emailStyles) {
+                val exists = existingStyles.containsKey(style.id)
+                val targetId = BackupManager.resolveConflictId(style.id, exists, strategy)
+                if (targetId == null) {
+                    skipped++
+                } else {
+                    db.emailStyleDao().insert(style.copy(id = targetId).toEntity())
+                    styleCount++
+                }
+            }
+
+            val existingHistIds = db.historyDao().getAll().map { it.id }.toSet()
+            for (h in bundle.history) {
+                val targetId = BackupManager.resolveConflictId(h.id, h.id in existingHistIds, strategy)
+                if (targetId == null) skipped++
+                else {
+                    db.historyDao().insert(h.copy(id = targetId).toEntity())
+                    histCount++
+                }
+            }
+
+            ImportSummary(libCount, projCount, memCount, fwCount, styleCount, histCount, skipped)
+        }
+
+        var wfImported = 0
+        var wfSkipped = 0
+        if (bundle.workflows.isNotEmpty()) {
+            val defaultIds = PromptEngine.DEFAULT_WORKFLOWS.map { it.id }.toSet()
+            context.dataStore.edit { prefs ->
+                val current = decodeCustomWorkflows(prefs[customWorkflowsKey]).toMutableList()
+                val existingIds = (defaultIds + current.map { it.id }).toMutableSet()
+                for (wf in bundle.workflows) {
+                    val cleanName = wf.name.trim()
+                    val cleanSteps = PromptEngine.sanitizeWorkflowSteps(wf.steps)
+                    if (cleanName.isEmpty() || cleanSteps.isEmpty()) {
+                        wfSkipped++
+                        continue
+                    }
+                    val targetId = BackupManager.resolveConflictId(wf.id, wf.id in existingIds, strategy)
+                    if (targetId == null) {
+                        wfSkipped++
+                    } else {
+                        val normalized = PromptWorkflow(
+                            id = targetId,
+                            name = cleanName,
+                            steps = cleanSteps,
+                            isDefault = targetId in defaultIds
+                        )
+                        val idx = current.indexOfFirst { it.id == targetId }
+                        if (idx >= 0) current[idx] = normalized else current.add(normalized)
+                        existingIds.add(targetId)
+                        wfImported++
+                    }
+                }
+                prefs[customWorkflowsKey] = json.encodeToString(current)
             }
         }
 
-        val existingProjIds = db.memoryDao().getAllProjects().map { it.id }.toSet()
-        val projectIdMap = HashMap<String, String>()
-        for (proj in bundle.memoryProjects) {
-            val targetId = BackupManager.resolveConflictId(proj.id, proj.id in existingProjIds, strategy)
-            if (targetId == null) {
-                projectIdMap[proj.id] = proj.id
-                skipped++
-            } else {
-                projectIdMap[proj.id] = targetId
-                db.memoryDao().insertProject(proj.copy(id = targetId).toEntity())
-                projCount++
-            }
-        }
-
-        val existingMems = db.memoryDao().getAllMemories().associateBy { it.id }
-        for (mem in bundle.memoryEntries) {
-            val existing = existingMems[mem.id]
-            val targetId = BackupManager.resolveConflictId(mem.id, existing != null, strategy)
-            val resolvedProject = projectIdMap[mem.projectId] ?: mem.projectId
-            // A memory whose project exists nowhere would be saved but never shown.
-            if (targetId == null || resolvedProject !in existingProjIds && resolvedProject !in projectIdMap.values) {
-                skipped++
-            } else {
-                val entity = mem.copy(id = targetId, projectId = resolvedProject)
-                    .toEntity(rowId = if (targetId == existing?.id) existing.rowId else 0)
-                db.memoryDao().insertMemory(entity)
-                memCount++
-            }
-        }
-
-        val existingFws = db.frameworkDao().getAll().associateBy { it.id }
-        var fwOrder = existingFws.size
-        for (fw in bundle.frameworks) {
-            val exists = existingFws.containsKey(fw.id)
-            val targetId = BackupManager.resolveConflictId(fw.id, exists, strategy)
-            if (targetId == null) {
-                skipped++
-            } else {
-                db.frameworkDao().insert(fw.copy(id = targetId).toEntity(fwOrder++))
-                fwCount++
-            }
-        }
-
-        val existingStyles = db.emailStyleDao().getAll().associateBy { it.id }
-        for (style in bundle.emailStyles) {
-            val exists = existingStyles.containsKey(style.id)
-            val targetId = BackupManager.resolveConflictId(style.id, exists, strategy)
-            if (targetId == null) {
-                skipped++
-            } else {
-                db.emailStyleDao().insert(style.copy(id = targetId).toEntity())
-                styleCount++
-            }
-        }
-
-        val existingHistIds = db.historyDao().getAll().map { it.id }.toSet()
-        for (h in bundle.history) {
-            val targetId = BackupManager.resolveConflictId(h.id, h.id in existingHistIds, strategy)
-            if (targetId == null) skipped++
-            else {
-                db.historyDao().insert(h.copy(id = targetId).toEntity())
-                histCount++
-            }
-        }
-
-        ImportSummary(libCount, projCount, memCount, fwCount, styleCount, histCount, skipped)
-        }
+        val summary = dbSummary.copy(
+            skippedCount = dbSummary.skippedCount + wfSkipped,
+            workflowsImported = wfImported
+        )
         if (summary.libraryImported > 0) {
             PromptHomeWidgetProvider.requestUpdate(context)
         }

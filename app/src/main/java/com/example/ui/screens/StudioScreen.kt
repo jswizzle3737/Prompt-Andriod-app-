@@ -44,6 +44,7 @@ import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Clear
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.ContentPaste
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.OfflineBolt
@@ -112,6 +113,7 @@ import com.example.model.EngineType
 import com.example.model.MemoryEntry
 import com.example.model.OptimizationIntensity
 import com.example.model.PromptFramework
+import com.example.model.PromptWorkflow
 import com.example.model.SmartShareBanner
 import com.example.ui.components.ClarifyingQuestionsDialog
 import com.example.ui.components.DiffModeSelector
@@ -128,6 +130,7 @@ import com.example.model.MemoryProject
 import com.example.ui.components.ScoreBadge
 import com.example.ui.components.ScoreBreakdownCard
 import com.example.ui.components.SideBySideDiffPanel
+import com.example.ui.components.WorkflowBuilderDialog
 import com.example.ui.components.StudioQuickNotesSheet
 import com.example.ui.components.VoiceDictationButton
 import com.example.ui.components.copyToClipboard
@@ -153,6 +156,7 @@ fun StudioScreen(
     state: StudioUiState,
     settings: AppSettings,
     frameworks: List<PromptFramework>,
+    workflows: List<PromptWorkflow>,
     memoryProjects: List<MemoryProject>,
     attachableMemories: List<MemoryEntry>,
     privateMemoryCount: Int,
@@ -178,6 +182,8 @@ fun StudioScreen(
     onCancelStream: () -> Unit,
     onOfflineFallback: () -> Unit,
     onRunWorkflow: (String) -> Unit,
+    onSaveWorkflow: (PromptWorkflow) -> Unit,
+    onDeleteWorkflow: (String) -> Unit,
     onSaveToLibrary: (title: String, labels: String) -> Unit,
     onSwitchShareToEmail: () -> Unit,
     onDismissShareBanner: () -> Unit,
@@ -204,6 +210,8 @@ fun StudioScreen(
     var showOptions by remember { mutableStateOf(false) }
     var showQuickNotes by remember { mutableStateOf(false) }
     var showMoreActions by remember { mutableStateOf(false) }
+    var showWorkflowBuilder by remember { mutableStateOf(false) }
+    var editingWorkflow by remember { mutableStateOf<PromptWorkflow?>(null) }
     var showResultDetails by remember { mutableStateOf(false) }
     var showFullScreenDiff by remember { mutableStateOf(false) }
     var clarifyNudgeDismissed by remember { mutableStateOf(false) }
@@ -942,13 +950,36 @@ fun StudioScreen(
     if (showMoreActions) {
         MoreActionsSheet(
             state = state,
+            workflows = workflows,
             onRun = { action ->
                 showMoreActions = false
                 action()
             },
             onOptimize = onOptimize,
             onRunWorkflow = onRunWorkflow,
+            onCreateWorkflow = {
+                showMoreActions = false
+                editingWorkflow = null
+                showWorkflowBuilder = true
+            },
+            onEditWorkflow = { wf ->
+                showMoreActions = false
+                editingWorkflow = wf
+                showWorkflowBuilder = true
+            },
             onDismiss = { showMoreActions = false }
+        )
+    }
+
+    if (showWorkflowBuilder) {
+        WorkflowBuilderDialog(
+            initialWorkflow = editingWorkflow,
+            onSave = onSaveWorkflow,
+            onDelete = if (editingWorkflow != null && editingWorkflow?.isDefault == false) onDeleteWorkflow else null,
+            onDismiss = {
+                showWorkflowBuilder = false
+                editingWorkflow = null
+            }
         )
     }
 
@@ -1395,12 +1426,16 @@ private fun OptimizeOptionsSheet(
 @Composable
 private fun MoreActionsSheet(
     state: StudioUiState,
+    workflows: List<PromptWorkflow>,
     onRun: (() -> Unit) -> Unit,
     onOptimize: (String?) -> Unit,
     onRunWorkflow: (String) -> Unit,
+    onCreateWorkflow: () -> Unit,
+    onEditWorkflow: (PromptWorkflow) -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val ext = LocalExtendedColors.current
     val enabled = state.draft.isNotBlank() && !state.isOptimizing
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
@@ -1428,23 +1463,84 @@ private fun MoreActionsSheet(
                 }
             }
 
-            OptionGroup("Run several steps", helper = "Each step rewrites the result of the one before.") {
-                ChipFlow {
-                    PromptEngine.DEFAULT_WORKFLOWS.forEach { wf ->
-                        AssistChip(
-                            onClick = { onRun { onRunWorkflow(wf.id) } },
-                            enabled = enabled,
-                            leadingIcon = { Icon(Icons.Outlined.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                            label = { Text("${wf.name} (${wf.steps.size} steps)") },
-                            modifier = Modifier.testTag("workflow_${wf.id}")
-                        )
+            OptionGroup(
+                "Multi-step workflows",
+                helper = "Each step feeds its output into the next. Works offline or with your active AI engine."
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    workflows.forEach { wf ->
+                        Surface(
+                            shape = MaterialTheme.shapes.medium,
+                            color = ext.sunken,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = wf.name,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = wf.steps.joinToString(" → ") { PromptEngine.quickActionLabel(it) },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (!wf.isDefault) {
+                                    IconButton(
+                                        onClick = { onEditWorkflow(wf) },
+                                        modifier = Modifier.testTag("edit_workflow_${wf.id}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Edit,
+                                            contentDescription = "Edit ${wf.name}",
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                                AssistChip(
+                                    onClick = { onRun { onRunWorkflow(wf.id) } },
+                                    enabled = enabled,
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Outlined.PlayArrow,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    },
+                                    label = { Text("Run") },
+                                    modifier = Modifier.testTag("workflow_${wf.id}")
+                                )
+                            }
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = onCreateWorkflow,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("studio_new_workflow_button")
+                    ) {
+                        Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Create custom workflow")
                     }
                 }
             }
 
             if (!enabled) {
                 Text(
-                    text = "Type a prompt first to use these.",
+                    text = "Type a prompt first to run a rewrite or workflow.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1497,6 +1593,7 @@ private fun StudioScreenLightPreview() {
             ),
             settings = previewSettings,
             frameworks = PromptEngine.DEFAULT_FRAMEWORKS,
+            workflows = PromptEngine.DEFAULT_WORKFLOWS,
             attachableMemories = previewMemories,
             memoryProjects = listOf(previewProject),
             privateMemoryCount = 1,
@@ -1520,6 +1617,8 @@ private fun StudioScreenLightPreview() {
             onCancelStream = {},
             onOfflineFallback = {},
             onRunWorkflow = {},
+            onSaveWorkflow = {},
+            onDeleteWorkflow = {},
             onSaveToLibrary = { _, _ -> },
             onSwitchShareToEmail = {},
             onDismissShareBanner = {},
@@ -1645,6 +1744,7 @@ private fun StudioScreenTabletPreview() {
             ),
             settings = previewSettings,
             frameworks = PromptEngine.DEFAULT_FRAMEWORKS,
+            workflows = PromptEngine.DEFAULT_WORKFLOWS,
             attachableMemories = emptyList(),
             memoryProjects = emptyList(),
             privateMemoryCount = 0,
@@ -1668,6 +1768,8 @@ private fun StudioScreenTabletPreview() {
             onCancelStream = {},
             onOfflineFallback = {},
             onRunWorkflow = {},
+            onSaveWorkflow = {},
+            onDeleteWorkflow = {},
             onSaveToLibrary = { _, _ -> },
             onSwitchShareToEmail = {},
             onDismissShareBanner = {},
@@ -1705,6 +1807,7 @@ private fun StudioScreenDarkPreview() {
             ),
             settings = previewSettings,
             frameworks = PromptEngine.DEFAULT_FRAMEWORKS,
+            workflows = PromptEngine.DEFAULT_WORKFLOWS,
             attachableMemories = emptyList(),
             memoryProjects = emptyList(),
             privateMemoryCount = 0,
@@ -1728,6 +1831,8 @@ private fun StudioScreenDarkPreview() {
             onCancelStream = {},
             onOfflineFallback = {},
             onRunWorkflow = {},
+            onSaveWorkflow = {},
+            onDeleteWorkflow = {},
             onSaveToLibrary = { _, _ -> },
             onSwitchShareToEmail = {},
             onDismissShareBanner = {},

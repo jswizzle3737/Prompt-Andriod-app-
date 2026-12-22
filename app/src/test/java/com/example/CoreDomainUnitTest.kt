@@ -14,6 +14,7 @@ import com.example.model.BackupConflictStrategy
 import com.example.model.LibraryEntry
 import com.example.model.MemoryEntry
 import com.example.model.MemoryProject
+import com.example.model.PromptWorkflow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -308,5 +309,41 @@ class CoreDomainUnitTest {
         )
         assertEquals(1, keepBothPreview.totalDuplicates)
         assertEquals(4, keepBothPreview.totalWillImport)
+    }
+
+    @Test
+    fun promptEngine_sanitizesWorkflowStepsAndResolvesActionLabels() {
+        val raw = listOf(" IMPROVE ", "invalid_step", "Grammar", "shorten", "expand", "professional", "technical", "legal")
+        val cleaned = PromptEngine.sanitizeWorkflowSteps(raw)
+        assertEquals(PromptEngine.MAX_WORKFLOW_STEPS, cleaned.size)
+        assertEquals(listOf("improve", "grammar", "shorten", "expand", "professional", "technical"), cleaned)
+        assertEquals("Fix grammar", PromptEngine.quickActionLabel("grammar"))
+        assertEquals(3, PromptEngine.DEFAULT_WORKFLOWS.size)
+        assertTrue(PromptEngine.DEFAULT_WORKFLOWS.all { it.isDefault })
+    }
+
+    @Test
+    fun backupManager_previewMerge_tracksCustomWorkflows() {
+        val bundle = BackupBundleV2(
+            workflows = listOf(
+                PromptWorkflow(id = "wf-existing", name = "Existing Flow", steps = listOf("improve")),
+                PromptWorkflow(id = "wf-launch", name = "Launch Brief", steps = listOf("grammar", "professional"))
+            )
+        )
+        val preview = BackupManager.previewMerge(
+            bundle = bundle,
+            existingLibraryIds = emptySet(),
+            existingProjectIds = emptySet(),
+            existingMemoryIds = emptySet(),
+            existingFrameworkIds = emptySet(),
+            existingStyleIds = emptySet(),
+            existingHistoryIds = emptySet(),
+            strategy = BackupConflictStrategy.SKIP,
+            existingWorkflowIds = setOf("wf-existing")
+        )
+        val wfCategory = preview.categories.find { it.label == "Workflows" }
+        assertNotNull(wfCategory)
+        assertEquals(1, wfCategory!!.newCount)
+        assertEquals(1, wfCategory.skippedCount)
     }
 }

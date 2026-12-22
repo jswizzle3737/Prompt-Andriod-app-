@@ -143,8 +143,9 @@ object PromptEngine {
     )
 
     val DEFAULT_WORKFLOWS: List<PromptWorkflow> = listOf(
-        PromptWorkflow("review", "Legal review", listOf("grammar", "improve", "legal")),
-        PromptWorkflow("brief", "Professional brief", listOf("shorten", "professional"))
+        PromptWorkflow("review", "Legal review", listOf("grammar", "improve", "legal"), isDefault = true),
+        PromptWorkflow("brief", "Professional brief", listOf("shorten", "professional"), isDefault = true),
+        PromptWorkflow("tech-spec", "Technical spec", listOf("improve", "technical", "expand"), isDefault = true)
     )
 
     val QUICK_ACTIONS: List<QuickAction> = listOf(
@@ -157,6 +158,18 @@ object PromptEngine {
         QuickAction("legal", "Legal review", "Neutral GC Review with clause checks and risk rank."),
         QuickAction("technical", "Technical", "Specify interfaces, edge cases, and tests.")
     )
+
+    const val MAX_WORKFLOW_STEPS = 6
+
+    fun quickActionLabel(actionId: String): String =
+        QUICK_ACTIONS.find { it.id == actionId }?.label ?: actionId.replaceFirstChar { it.uppercase() }
+
+    fun sanitizeWorkflowSteps(steps: List<String>): List<String> {
+        val validIds = QUICK_ACTIONS.map { it.id }.toSet()
+        return steps.map { it.trim().lowercase() }
+            .filter { it in validIds }
+            .take(MAX_WORKFLOW_STEPS)
+    }
 
     val FRAMEWORK_TECHNIQUES: Map<String, List<String>> = mapOf(
         "smart-expand" to listOf("edgeCases", "verification", "outputContract"),

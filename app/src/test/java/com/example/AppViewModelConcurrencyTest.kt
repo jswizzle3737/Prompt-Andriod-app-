@@ -10,6 +10,7 @@ import com.example.domain.StarterPromptPack
 import com.example.domain.StarterPromptTemplate
 import com.example.model.AppSettings
 import com.example.model.BackupConflictStrategy
+import com.example.model.PromptWorkflow
 import com.example.viewmodel.AppViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -314,5 +315,41 @@ class AppViewModelConcurrencyTest {
         }
         assertEquals(0, vm.studio.value.activeVersionIndex)
         assertTrue(vm.studio.value.sideBySideRows.isNotEmpty())
+    }
+
+    @Test
+    fun `custom workflow upsert runs multi-step chain and survives BackupBundleV2 round trip`() = runBlocking {
+        repository.initialize()
+        val vm = createVm()
+        val collector = launch { vm.workflows.collect { } }
+
+        val custom = PromptWorkflow(
+            id = "wf-exec-brief",
+            name = "Executive Launch Brief",
+            steps = listOf("grammar", "improve", "professional"),
+            isDefault = false
+        )
+        vm.upsertCustomWorkflow(custom)
+        waitUntil { vm.workflows.value.any { it.id == "wf-exec-brief" } }
+
+        vm.updateDraft("write a short release announcement for our local-first android app")
+        vm.runWorkflow("wf-exec-brief")
+        waitUntil { vm.studio.value.resultText.isNotBlank() && !vm.studio.value.isOptimizing }
+        assertTrue(vm.studio.value.usedEngineLabel.contains("3 steps"))
+
+        val exported = vm.exportBackupJson(passphrase = null)
+        assertTrue(exported.contains("Executive Launch Brief"))
+
+        vm.deleteWorkflow("wf-exec-brief")
+        waitUntil { vm.workflows.value.none { it.id == "wf-exec-brief" } }
+
+        val preview = vm.previewBackupImport(exported, BackupConflictStrategy.SKIP, null).getOrThrow()
+        assertTrue(preview.categories.any { it.label == "Workflows" && it.newCount == 1 })
+
+        val summary = vm.importBackupJson(exported, BackupConflictStrategy.SKIP, null).getOrThrow()
+        assertEquals(1, summary.workflowsImported)
+        waitUntil { vm.workflows.value.any { it.id == "wf-exec-brief" } }
+
+        collector.cancelAndJoin()
     }
 }
