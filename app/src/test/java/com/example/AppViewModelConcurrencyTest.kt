@@ -225,6 +225,19 @@ class AppViewModelConcurrencyTest {
         delay(200)
         assertEquals(1, repository.history.first().size)
 
+        // Accepted draft keeps the flag across process death (fresh VM, same DB).
+        vm.acceptOptimizedResult()
+        delay(800) // draft save is debounced 450ms
+        val restoredStore = ViewModelStore()
+        val restored = ViewModelProvider(restoredStore, object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T =
+                AppViewModel(repository, SavedStateHandle()) as T
+        })[AppViewModel::class.java]
+        waitUntil { restored.studio.value.draft.isNotBlank() }
+        assertTrue(restored.studio.value.containsMemory)
+        restoredStore.clear()
+
         vm.clearStudio()
         assertFalse(vm.studio.value.containsMemory)
         collector.cancelAndJoin()
