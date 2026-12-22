@@ -75,6 +75,8 @@ data class StudioUiState(
     val selectedProfileId: String = "",
     val outputLanguage: String = "Auto",
     val attachedMemoryIds: Set<String> = emptySet(),
+    // Sticky until Clear: a result or accepted draft may hold note text even after notes are detached.
+    val containsMemory: Boolean = false,
     val isOptimizing: Boolean = false,
     val isStreaming: Boolean = false,
     val resultText: String = "",
@@ -195,7 +197,8 @@ class AppViewModel(
     // --- Core Feature UI State ---
     private val _studio = MutableStateFlow(
         StudioUiState(
-            draft = savedStateHandle.get<String>(KEY_STUDIO_DRAFT).orEmpty()
+            draft = savedStateHandle.get<String>(KEY_STUDIO_DRAFT).orEmpty(),
+            containsMemory = savedStateHandle.get<Boolean>(KEY_STUDIO_MEMORY) == true
         )
     )
     val studio: StateFlow<StudioUiState> = _studio.asStateFlow()
@@ -239,6 +242,7 @@ class AppViewModel(
             val saved = repository.getCurrentSettings()
 
             val persistedStudio = repository.loadDraft(KEY_STUDIO_DRAFT)
+            val persistedStudioMemory = repository.loadDraft(KEY_STUDIO_MEMORY) == "1"
             val persistedIncoming = repository.loadDraft(KEY_EMAIL_INCOMING)
             val persistedNotes = repository.loadDraft(KEY_EMAIL_NOTES)
             val persistedEmailOut = repository.loadDraft(KEY_EMAIL_OUTPUT)
@@ -256,6 +260,7 @@ class AppViewModel(
                 val finalDraft = it.draft.ifBlank { persistedStudio }
                 it.copy(
                     draft = finalDraft,
+                    containsMemory = it.containsMemory || persistedStudioMemory,
                     detectedSecrets = SecretsGuard.detectSecrets(finalDraft),
                     showClarifyHint = PromptCoachingEngine.shouldSuggestClarify(finalDraft),
                     selectedFrameworkId = if (userModifiedFramework) it.selectedFrameworkId else saved.defaultFrameworkId,
@@ -401,6 +406,12 @@ class AppViewModel(
         }
     }
 
+    // Accepted drafts can hold note text, so the flag must survive process death with the draft.
+    private fun persistContainsMemory(flag: Boolean) {
+        savedStateHandle[KEY_STUDIO_MEMORY] = flag
+        viewModelScope.launch { repository.saveDraft(KEY_STUDIO_MEMORY, if (flag) "1" else "") }
+    }
+
     // --- Studio Actions + Debounced Zero-Loss Draft Auto-Save ---
     fun updateDraft(text: String) {
         savedStateHandle[KEY_STUDIO_DRAFT] = text
@@ -441,6 +452,7 @@ class AppViewModel(
         if (current.draft.isNotEmpty() || current.resultText.isNotEmpty()) clearedStudioSnapshot = current
         savedStateHandle[KEY_STUDIO_DRAFT] = ""
         viewModelScope.launch { repository.saveDraft(KEY_STUDIO_DRAFT, "") }
+        persistContainsMemory(false)
         _studio.update {
             it.copy(
                 draft = "",
@@ -458,6 +470,7 @@ class AppViewModel(
                 activeVersionIndex = -1,
                 detectedSecrets = emptyList(),
                 lastMaskedPii = false,
+                containsMemory = false,
                 canFallbackOffline = false,
                 pendingFallbackQuickActionId = null,
                 statusNotice = null,
@@ -483,6 +496,7 @@ class AppViewModel(
         variantsJob = null
         savedStateHandle[KEY_STUDIO_DRAFT] = snapshot.draft
         viewModelScope.launch { repository.saveDraft(KEY_STUDIO_DRAFT, snapshot.draft) }
+        persistContainsMemory(snapshot.containsMemory)
         _studio.value = snapshot.copy(
             isOptimizing = false,
             isStreaming = false,
@@ -572,6 +586,7 @@ class AppViewModel(
         if (st.resultText.isBlank()) return
         val accepted = st.resultText
         updateDraft(accepted)
+        if (st.containsMemory) persistContainsMemory(true)
         _studio.update {
             it.copy(
                 originalDraftBeforeResult = accepted,
@@ -689,6 +704,8 @@ class AppViewModel(
             outputLanguage = state.outputLanguage,
             attachedMemories = attached
         )
+        // Partial or cancelled streams can already show note text.
+        if (attached.isNotEmpty()) _studio.update { it.copy(containsMemory = true) }
 
         studioStreamJob = viewModelScope.launch {
             val allFrameworks = frameworks.value
@@ -714,7 +731,8 @@ class AppViewModel(
                     quickActionId = quickActionId,
                     notice = if (forceOffline) "Generated instantly with offline ${fw.name} template." else null,
                     maskedPii = false,
-                    saveHistory = currentSettings.saveHistory
+                    saveHistory = currentSettings.saveHistory,
+                    usedMemory = attached.isNotEmpty()
                 )
                 return@launch
             }
@@ -765,7 +783,8 @@ class AppViewModel(
                                 quickActionId = quickActionId,
                                 notice = maskNote,
                                 maskedPii = event.maskedPii,
-                                saveHistory = currentSettings.saveHistory
+                                saveHistory = currentSettings.saveHistory,
+                                usedMemory = attached.isNotEmpty()
                             )
                         }
                         is StreamEvent.Error -> {
@@ -810,7 +829,8 @@ class AppViewModel(
         quickActionId: String?,
         notice: String?,
         maskedPii: Boolean,
-        saveHistory: Boolean
+        saveHistory: Boolean,
+        usedMemory: Boolean
     ) {
         val state = _studio.value
         val metrics = withContext(Dispatchers.Default) {
@@ -868,13 +888,15 @@ class AppViewModel(
                 versions = updatedVersions,
                 activeVersionIndex = updatedVersions.lastIndex,
                 lastMaskedPii = maskedPii,
+                containsMemory = it.containsMemory || usedMemory,
                 canFallbackOffline = false,
                 errorMessage = null,
                 statusNotice = notice
             )
         }
 
-        if (saveHistory) {
+        // Note text must not outlive its note in History.
+        if (saveHistory && !_studio.value.containsMemory) {
             repository.recordHistory(
                 original = originalDraft,
                 optimized = outputText,
@@ -928,7 +950,8 @@ class AppViewModel(
                 quickActionId = workflow.name,
                 notice = "Completed workflow: ${workflow.steps.joinToString(" → ")}",
                 maskedPii = false,
-                saveHistory = settings.value.saveHistory
+                saveHistory = settings.value.saveHistory,
+                usedMemory = attached.isNotEmpty()
             )
         }
     }
@@ -1605,6 +1628,7 @@ class AppViewModel(
                     it.copy(
                         isLoadingVariants = false,
                         variants = options,
+                        containsMemory = it.containsMemory || attached.isNotEmpty(),
                         statusNotice = if (liveError != null) {
                             "${engine.label} unavailable ($liveError). Showing offline variants."
                         } else {
@@ -1631,6 +1655,7 @@ class AppViewModel(
                     it.copy(
                         isLoadingVariants = false,
                         variants = fallbackOpts,
+                        containsMemory = it.containsMemory || attached.isNotEmpty(),
                         errorMessage = "Live variants unavailable (${e.localizedMessage ?: "error"}). Showing offline variants instead."
                     )
                 }
@@ -1656,7 +1681,8 @@ class AppViewModel(
                 quickActionId = variant.id,
                 notice = "Loaded ${variant.styleLabel} variant for comparison.",
                 maskedPii = false,
-                saveHistory = settings.value.saveHistory
+                saveHistory = settings.value.saveHistory,
+                usedMemory = false // set when the variants were generated
             )
             _studio.update { it.copy(variants = emptyList()) }
         }
@@ -1790,6 +1816,7 @@ class AppViewModel(
     companion object {
         private const val TAG = "AppViewModel"
         private const val KEY_STUDIO_DRAFT = "draft_studio"
+        private const val KEY_STUDIO_MEMORY = "draft_studio_contains_memory"
         private const val KEY_EMAIL_INCOMING = "draft_email_incoming"
         private const val KEY_EMAIL_NOTES = "draft_email_notes"
         private const val KEY_EMAIL_OUTPUT = "draft_email_output"

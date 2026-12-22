@@ -16,8 +16,8 @@ android {
         applicationId = "com.aistudio.promptoptimizer.qxvmkp"
         minSdk = 26
         targetSdk = 36
-        versionCode = 7
-        versionName = "3.2.1"
+        versionCode = 8
+        versionName = "3.2.2"
     }
 
     signingConfigs {
