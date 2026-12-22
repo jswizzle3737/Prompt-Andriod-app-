@@ -4,7 +4,6 @@
     <string name="nav_optimize">Optimize</string>
     <string name="process_text_label">Optimize / Reply</string>
     <string name="qs_tile_label">Prompt Library</string>
-    <string name="nav_studio">Studio</string>
     <string name="nav_library">Library</string>
     <string name="nav_memory">Memory</string>
     <string name="nav_email">Email</string>
@@ -17,9 +16,6 @@
     <string name="memory_empty_title">No projects yet</string>
     <string name="memory_empty_body">Keep project notes on this phone and add up to 3 of them to any prompt as background.</string>
     <string name="email_empty_draft">Paste an email you got, or describe what you want to write.</string>
-    <string name="cd_save_library">Save to prompt library</string>
-    <string name="cd_history">Open prompt history</string>
-    <string name="cd_clear_draft">Clear prompt</string>
     <string name="action_clear">Clear</string>
     <string name="action_paste">Paste</string>
     <string name="action_new_prompt">New prompt</string>
@@ -35,7 +31,6 @@
     <string name="cd_close_diff">Close full-screen comparison</string>
     <string name="cd_copy_original">Copy original prompt</string>
     <string name="cd_voice_dictate">Dictate with voice</string>
-    <string name="cd_insights">Open stats</string>
     <string name="shortcut_studio_short">New Prompt</string>
     <string name="shortcut_studio_long">Optimize a new prompt</string>
     <string name="shortcut_email_short">Email Reply</string>

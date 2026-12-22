@@ -61,14 +61,22 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.data.PromptRepository
 import com.example.domain.PromptEngine
+import com.example.domain.SecretsGuard
 import com.example.model.AppSettings
 import com.example.model.LibraryEntry
 import com.example.ui.components.copyToClipboard
 import com.example.ui.theme.LocalExtendedColors
 import com.example.ui.theme.PromptOptimizerTheme
+import com.example.viewmodel.QuickLibraryViewModel
 
 /**
  * Compact Quick Library bottom-sheet launcher triggered from Quick Settings TileService.
@@ -82,43 +90,27 @@ class QuickLibrarySheetActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         val prefillEntryId = intent?.getStringExtra(EXTRA_PREFILL_ENTRY_ID)?.trim().orEmpty()
-        val repository = PromptRepository.getInstance(applicationContext)
 
         setContent {
-            var settings by remember { mutableStateOf(AppSettings()) }
-            var isInitialized by remember { mutableStateOf(false) }
-            var query by remember { mutableStateOf("") }
-            var results by remember { mutableStateOf<List<LibraryEntry>>(emptyList()) }
-            var initialPrefillEntry by remember { mutableStateOf<LibraryEntry?>(null) }
-
-            LaunchedEffect(Unit) {
-                repository.initialize()
-                settings = repository.getCurrentSettings()
-                if (prefillEntryId.isNotEmpty()) {
-                    initialPrefillEntry = repository.getLibraryById(prefillEntryId)
-                }
-                isInitialized = true
-            }
-
-            LaunchedEffect(query, isInitialized) {
-                if (isInitialized) {
-                    val fetched = repository.searchLibraryFts(query)
-                    results = if (query.isBlank()) {
-                        fetched.sortedByDescending { entry ->
-                            entry.labels.any { it.equals("Favorite", ignoreCase = true) }
-                        }
-                    } else {
-                        fetched
+            val viewModel: QuickLibraryViewModel = viewModel(
+                factory = viewModelFactory {
+                    initializer {
+                        val app = checkNotNull(this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY])
+                        QuickLibraryViewModel(
+                            prefillEntryId = prefillEntryId,
+                            repository = PromptRepository.getInstance(app.applicationContext)
+                        )
                     }
                 }
-            }
+            )
+            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
-            PromptOptimizerTheme(settings = settings) {
+            PromptOptimizerTheme(settings = uiState.settings) {
                 QuickLibrarySheetContent(
-                    query = query,
-                    results = results,
-                    initialPrefillEntry = initialPrefillEntry,
-                    onQueryChange = { query = it },
+                    query = uiState.query,
+                    results = uiState.results,
+                    initialPrefillEntry = uiState.initialPrefillEntry,
+                    onQueryChange = viewModel::updateQuery,
                     onDismiss = { finish() }
                 )
             }
@@ -155,7 +147,7 @@ private fun QuickLibrarySheetContent(
             context = context,
             label = label,
             text = text,
-            isSensitive = true // saved prompts can hold note text
+            isSensitive = SecretsGuard.hasCredentials(text)
         )
         Toast.makeText(context, "Copied \"$label\"", Toast.LENGTH_SHORT).show()
         onDismiss()
@@ -390,5 +382,55 @@ private fun QuickLibrarySheetContent(
                 }
             }
         }
+    }
+}
+
+@Preview(showBackground = true, widthDp = 412, heightDp = 640, name = "QuickLibrarySheet Light")
+@Composable
+private fun QuickLibrarySheetLightPreview() {
+    val previewSettings = AppSettings(colorMode = "light")
+    PromptOptimizerTheme(settings = previewSettings) {
+        QuickLibrarySheetContent(
+            query = "",
+            results = listOf(
+                LibraryEntry(
+                    id = "ql-1",
+                    title = "PR Review Checklist",
+                    text = "Review {{pr_title}} focusing on coroutine safety, Compose recomposition, and edge cases.",
+                    labels = listOf("Favorite", "Android")
+                ),
+                LibraryEntry(
+                    id = "ql-2",
+                    title = "Release Notes Summary",
+                    text = "Turn these merged commits into crisp customer-facing Play Store release notes.",
+                    labels = listOf("Release")
+                )
+            ),
+            initialPrefillEntry = null,
+            onQueryChange = {},
+            onDismiss = {}
+        )
+    }
+}
+
+@Preview(showBackground = true, widthDp = 412, heightDp = 640, name = "QuickLibrarySheet Dark")
+@Composable
+private fun QuickLibrarySheetDarkPreview() {
+    val previewSettings = AppSettings(colorMode = "dark")
+    PromptOptimizerTheme(settings = previewSettings) {
+        QuickLibrarySheetContent(
+            query = "PR",
+            results = listOf(
+                LibraryEntry(
+                    id = "ql-1",
+                    title = "PR Review Checklist",
+                    text = "Review {{pr_title}} focusing on coroutine safety, Compose recomposition, and edge cases.",
+                    labels = listOf("Favorite", "Android")
+                )
+            ),
+            initialPrefillEntry = null,
+            onQueryChange = {},
+            onDismiss = {}
+        )
     }
 }

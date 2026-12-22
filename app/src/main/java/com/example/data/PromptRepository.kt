@@ -483,6 +483,24 @@ class PromptRepository(
 
     fun isEncryptedBackup(rawText: String): Boolean = BackupManager.isEncrypted(rawText, vault)
 
+    suspend fun previewBackupImport(
+        rawText: String,
+        strategy: BackupConflictStrategy,
+        passphrase: String? = null
+    ): BackupMergePreview = withContext(Dispatchers.IO) {
+        val bundle = BackupManager.parseBundle(rawText, vault, passphrase)
+        BackupManager.previewMerge(
+            bundle = bundle,
+            existingLibraryIds = db.libraryDao().getAll().map { it.id }.toSet(),
+            existingProjectIds = db.memoryDao().getAllProjects().map { it.id }.toSet(),
+            existingMemoryIds = db.memoryDao().getAllMemories().map { it.id }.toSet(),
+            existingFrameworkIds = db.frameworkDao().getAll().map { it.id }.toSet(),
+            existingStyleIds = db.emailStyleDao().getAll().map { it.id }.toSet(),
+            existingHistoryIds = db.historyDao().getAll().map { it.id }.toSet(),
+            strategy = strategy
+        )
+    }
+
     suspend fun importBackupJson(
         rawText: String,
         strategy: BackupConflictStrategy,

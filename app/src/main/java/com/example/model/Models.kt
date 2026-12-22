@@ -230,7 +230,6 @@ data class AppSettings(
     val targetProfileId: String = "",
     val activeProfileId: String = "",
     val outputLanguage: String = "Auto",
-    val advancedMode: Boolean = false,
     val saveHistory: Boolean = true,
     val maskPiiBeforeSending: Boolean = true,
     val securePrivateMemoryScreen: Boolean = true,

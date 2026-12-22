@@ -63,13 +63,17 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.domain.PromptEngine
+import com.example.domain.SecretsGuard
+import com.example.model.AppSettings
 import com.example.model.LibraryEntry
 import com.example.ui.components.copyToClipboard
 import com.example.ui.theme.LocalExtendedColors
 import com.example.ui.theme.LocalSpacing
+import com.example.ui.theme.PromptOptimizerTheme
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -326,8 +330,8 @@ fun LibraryScreen(
                                         }
                                         TextButton(onClick = {
                                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            // Saved prompts can hold note text; always hide the clipboard preview.
-                                            copyToClipboard(context, entry.title, entry.text, isSensitive = true)
+                                            val sensitive = SecretsGuard.hasCredentials(entry.text)
+                                            copyToClipboard(context, entry.title, entry.text, isSensitive = sensitive)
                                             onToast("Copied prompt")
                                         }) {
                                             Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -400,7 +404,8 @@ fun LibraryScreen(
             onResetValues = { onClearTemplateVars(entry.id) },
             onCopyFilled = { filled ->
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                copyToClipboard(context, entry.title, filled, isSensitive = true)
+                val sensitive = SecretsGuard.hasCredentials(filled)
+                copyToClipboard(context, entry.title, filled, isSensitive = sensitive)
                 onToast("Copied filled template")
                 fillingTemplateEntry = null
             },
@@ -560,4 +565,72 @@ private fun TemplateFillDialog(
             TextButton(onClick = onDismiss) { Text("Close") }
         }
     )
+}
+
+@Preview(showBackground = true, widthDp = 412, heightDp = 915, name = "LibraryScreen Light")
+@Composable
+private fun LibraryScreenLightPreview() {
+    val entries = listOf(
+        LibraryEntry(
+            id = "lib-1",
+            title = "Code Review Checklist",
+            text = "Review {{pr_title}} for concurrency bugs, Compose state hoisting, and test coverage.",
+            labels = listOf("Favorite", "Android"),
+            framework = "CRISPE",
+            engine = "Offline"
+        ),
+        LibraryEntry(
+            id = "lib-2",
+            title = "Release Notes Draft",
+            text = "Summarize these merged pull requests into 3 user-facing Play Store bullet points.",
+            labels = listOf("Release"),
+            framework = "Concise",
+            engine = "Offline"
+        )
+    )
+    PromptOptimizerTheme(settings = AppSettings(colorMode = "light")) {
+        LibraryScreen(
+            allEntries = entries,
+            filteredEntries = entries,
+            searchQuery = "",
+            activeLabel = "All",
+            templateVarDrafts = emptyMap(),
+            onSearchChange = {},
+            onLabelFilterChange = {},
+            onUpdateTemplateVar = { _, _, _ -> },
+            onClearTemplateVars = {},
+            onAddPrompt = { _, _, _ -> },
+            onUpdatePrompt = { _, _, _, _ -> },
+            onToggleFavorite = {},
+            onDeletePrompt = {},
+            onLoadInStudio = {},
+            onOpenStarterPacks = {},
+            onToast = {}
+        )
+    }
+}
+
+@Preview(showBackground = true, widthDp = 412, heightDp = 915, name = "LibraryScreen Dark")
+@Composable
+private fun LibraryScreenDarkPreview() {
+    PromptOptimizerTheme(settings = AppSettings(colorMode = "dark")) {
+        LibraryScreen(
+            allEntries = emptyList(),
+            filteredEntries = emptyList(),
+            searchQuery = "",
+            activeLabel = "All",
+            templateVarDrafts = emptyMap(),
+            onSearchChange = {},
+            onLabelFilterChange = {},
+            onUpdateTemplateVar = { _, _, _ -> },
+            onClearTemplateVars = {},
+            onAddPrompt = { _, _, _ -> },
+            onUpdatePrompt = { _, _, _, _ -> },
+            onToggleFavorite = {},
+            onDeletePrompt = {},
+            onLoadInStudio = {},
+            onOpenStarterPacks = {},
+            onToast = {}
+        )
+    }
 }

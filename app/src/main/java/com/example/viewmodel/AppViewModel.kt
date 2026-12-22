@@ -4,6 +4,7 @@ import android.util.Log
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.BackupMergePreview
 import com.example.data.ImportSummary
 import com.example.data.PromptRepository
 import com.example.domain.ClarifyingQuestion
@@ -52,7 +53,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -75,8 +75,6 @@ data class StudioUiState(
     val selectedProfileId: String = "",
     val outputLanguage: String = "Auto",
     val attachedMemoryIds: Set<String> = emptySet(),
-    // Sticky until Clear: a result or accepted draft may hold note text even after notes are detached.
-    val containsMemory: Boolean = false,
     val isOptimizing: Boolean = false,
     val isStreaming: Boolean = false,
     val resultText: String = "",
@@ -197,8 +195,7 @@ class AppViewModel(
     // --- Core Feature UI State ---
     private val _studio = MutableStateFlow(
         StudioUiState(
-            draft = savedStateHandle.get<String>(KEY_STUDIO_DRAFT).orEmpty(),
-            containsMemory = savedStateHandle.get<Boolean>(KEY_STUDIO_MEMORY) == true
+            draft = savedStateHandle.get<String>(KEY_STUDIO_DRAFT).orEmpty()
         )
     )
     val studio: StateFlow<StudioUiState> = _studio.asStateFlow()
@@ -222,6 +219,7 @@ class AppViewModel(
     val pendingInAppReview: StateFlow<Boolean> = _pendingInAppReview.asStateFlow()
 
     private var studioStreamJob: Job? = null
+    private var versionSelectJob: Job? = null
     private var clarifyJob: Job? = null
     private var variantsJob: Job? = null
     private var emailStreamJob: Job? = null
@@ -242,7 +240,6 @@ class AppViewModel(
             val saved = repository.getCurrentSettings()
 
             val persistedStudio = repository.loadDraft(KEY_STUDIO_DRAFT)
-            val persistedStudioMemory = repository.loadDraft(KEY_STUDIO_MEMORY) == "1"
             val persistedIncoming = repository.loadDraft(KEY_EMAIL_INCOMING)
             val persistedNotes = repository.loadDraft(KEY_EMAIL_NOTES)
             val persistedEmailOut = repository.loadDraft(KEY_EMAIL_OUTPUT)
@@ -260,7 +257,6 @@ class AppViewModel(
                 val finalDraft = it.draft.ifBlank { persistedStudio }
                 it.copy(
                     draft = finalDraft,
-                    containsMemory = it.containsMemory || persistedStudioMemory,
                     detectedSecrets = SecretsGuard.detectSecrets(finalDraft),
                     showClarifyHint = PromptCoachingEngine.shouldSuggestClarify(finalDraft),
                     selectedFrameworkId = if (userModifiedFramework) it.selectedFrameworkId else saved.defaultFrameworkId,
@@ -406,12 +402,6 @@ class AppViewModel(
         }
     }
 
-    // Accepted drafts can hold note text, so the flag must survive process death with the draft.
-    private fun persistContainsMemory(flag: Boolean) {
-        savedStateHandle[KEY_STUDIO_MEMORY] = flag
-        viewModelScope.launch { repository.saveDraft(KEY_STUDIO_MEMORY, if (flag) "1" else "") }
-    }
-
     // --- Studio Actions + Debounced Zero-Loss Draft Auto-Save ---
     fun updateDraft(text: String) {
         savedStateHandle[KEY_STUDIO_DRAFT] = text
@@ -452,7 +442,6 @@ class AppViewModel(
         if (current.draft.isNotEmpty() || current.resultText.isNotEmpty()) clearedStudioSnapshot = current
         savedStateHandle[KEY_STUDIO_DRAFT] = ""
         viewModelScope.launch { repository.saveDraft(KEY_STUDIO_DRAFT, "") }
-        persistContainsMemory(false)
         _studio.update {
             it.copy(
                 draft = "",
@@ -470,7 +459,6 @@ class AppViewModel(
                 activeVersionIndex = -1,
                 detectedSecrets = emptyList(),
                 lastMaskedPii = false,
-                containsMemory = false,
                 canFallbackOffline = false,
                 pendingFallbackQuickActionId = null,
                 statusNotice = null,
@@ -496,7 +484,6 @@ class AppViewModel(
         variantsJob = null
         savedStateHandle[KEY_STUDIO_DRAFT] = snapshot.draft
         viewModelScope.launch { repository.saveDraft(KEY_STUDIO_DRAFT, snapshot.draft) }
-        persistContainsMemory(snapshot.containsMemory)
         _studio.value = snapshot.copy(
             isOptimizing = false,
             isStreaming = false,
@@ -586,7 +573,6 @@ class AppViewModel(
         if (st.resultText.isBlank()) return
         val accepted = st.resultText
         updateDraft(accepted)
-        if (st.containsMemory) persistContainsMemory(true)
         _studio.update {
             it.copy(
                 originalDraftBeforeResult = accepted,
@@ -627,23 +613,37 @@ class AppViewModel(
         val st = _studio.value
         val version = st.versions.getOrNull(index) ?: return
         val base = st.originalDraftBeforeResult.ifBlank { st.draft }
-        val wordDiff = ScorerAndDiff.computeWordDiff(base, version.text)
-        val stats = ScorerAndDiff.computeDiffStats(wordDiff)
-        val sideBySide = ScorerAndDiff.computeSideBySideDiff(base, version.text)
-        val eval = ScorerAndDiff.evaluateRewrite(base, version.text)
-        val verScore = ScorerAndDiff.scorePrompt(version.text, st.resolvedFrameworkId.ifBlank { null })
-        _studio.update {
-            it.copy(
-                activeVersionIndex = index,
-                resultText = version.text,
-                score = verScore,
-                evaluation = eval,
-                diffSegments = wordDiff,
-                diffStats = stats,
-                sideBySideRows = sideBySide
-            )
+        val frameworkId = st.resolvedFrameworkId.ifBlank { null }
+        _studio.update { it.copy(activeVersionIndex = index, resultText = version.text) }
+        versionSelectJob?.cancel()
+        versionSelectJob = viewModelScope.launch {
+            val computed = withContext(Dispatchers.Default) {
+                val wordDiff = ScorerAndDiff.computeWordDiff(base, version.text)
+                val stats = ScorerAndDiff.computeDiffStats(wordDiff)
+                val sideBySide = ScorerAndDiff.computeSideBySideDiff(base, version.text)
+                val eval = ScorerAndDiff.evaluateRewrite(base, version.text)
+                val verScore = ScorerAndDiff.scorePrompt(version.text, frameworkId)
+                Tuple5(wordDiff, stats, sideBySide, eval, verScore)
+            }
+            _studio.update { current ->
+                if (current.activeVersionIndex != index) current else current.copy(
+                    score = computed.fifth,
+                    evaluation = computed.fourth,
+                    diffSegments = computed.first,
+                    diffStats = computed.second,
+                    sideBySideRows = computed.third
+                )
+            }
         }
     }
+
+    private data class Tuple5<A, B, C, D, E>(
+        val first: A,
+        val second: B,
+        val third: C,
+        val fourth: D,
+        val fifth: E
+    )
 
     fun toggleAttachedMemory(entryId: String) {
         _studio.update { st ->
@@ -704,8 +704,6 @@ class AppViewModel(
             outputLanguage = state.outputLanguage,
             attachedMemories = attached
         )
-        // Partial or cancelled streams can already show note text.
-        if (attached.isNotEmpty()) _studio.update { it.copy(containsMemory = true) }
 
         studioStreamJob = viewModelScope.launch {
             val allFrameworks = frameworks.value
@@ -731,8 +729,7 @@ class AppViewModel(
                     quickActionId = quickActionId,
                     notice = if (forceOffline) "Generated instantly with offline ${fw.name} template." else null,
                     maskedPii = false,
-                    saveHistory = currentSettings.saveHistory,
-                    usedMemory = attached.isNotEmpty()
+                    saveHistory = currentSettings.saveHistory
                 )
                 return@launch
             }
@@ -783,8 +780,7 @@ class AppViewModel(
                                 quickActionId = quickActionId,
                                 notice = maskNote,
                                 maskedPii = event.maskedPii,
-                                saveHistory = currentSettings.saveHistory,
-                                usedMemory = attached.isNotEmpty()
+                                saveHistory = currentSettings.saveHistory
                             )
                         }
                         is StreamEvent.Error -> {
@@ -829,8 +825,7 @@ class AppViewModel(
         quickActionId: String?,
         notice: String?,
         maskedPii: Boolean,
-        saveHistory: Boolean,
-        usedMemory: Boolean
+        saveHistory: Boolean
     ) {
         val state = _studio.value
         val metrics = withContext(Dispatchers.Default) {
@@ -888,15 +883,13 @@ class AppViewModel(
                 versions = updatedVersions,
                 activeVersionIndex = updatedVersions.lastIndex,
                 lastMaskedPii = maskedPii,
-                containsMemory = it.containsMemory || usedMemory,
                 canFallbackOffline = false,
                 errorMessage = null,
                 statusNotice = notice
             )
         }
 
-        // Note text must not outlive its note in History.
-        if (saveHistory && !_studio.value.containsMemory) {
+        if (saveHistory) {
             repository.recordHistory(
                 original = originalDraft,
                 optimized = outputText,
@@ -950,8 +943,7 @@ class AppViewModel(
                 quickActionId = workflow.name,
                 notice = "Completed workflow: ${workflow.steps.joinToString(" → ")}",
                 maskedPii = false,
-                saveHistory = settings.value.saveHistory,
-                usedMemory = attached.isNotEmpty()
+                saveHistory = settings.value.saveHistory
             )
         }
     }
@@ -1515,7 +1507,9 @@ class AppViewModel(
                 throw ce
             } catch (e: Exception) {
                 Log.e(TAG, "Clarify questions failed; using local prompts", e)
-                val localFallback = PromptCoachingEngine.generateOfflineClarifyingQuestions(trimmed)
+                val localFallback = withContext(Dispatchers.Default) {
+                    PromptCoachingEngine.generateOfflineClarifyingQuestions(trimmed)
+                }
                 _studio.update {
                     it.copy(
                         isLoadingClarify = false,
@@ -1628,7 +1622,6 @@ class AppViewModel(
                     it.copy(
                         isLoadingVariants = false,
                         variants = options,
-                        containsMemory = it.containsMemory || attached.isNotEmpty(),
                         statusNotice = if (liveError != null) {
                             "${engine.label} unavailable ($liveError). Showing offline variants."
                         } else {
@@ -1640,22 +1633,23 @@ class AppViewModel(
                 throw ce
             } catch (e: Exception) {
                 Log.e(TAG, "Variant generation failed", e)
-                val fallbackRaw = PromptCoachingEngine.generateOfflineVariants(request, frameworks.value)
-                val fallbackOpts = fallbackRaw.map { v ->
-                    PromptVariantOption(
-                        id = v.id,
-                        styleLabel = v.styleLabel,
-                        summary = v.summary,
-                        text = v.text,
-                        score = ScorerAndDiff.scorePrompt(v.text),
-                        wordCount = ScorerAndDiff.wordCount(v.text)
-                    )
+                val fallbackOpts = withContext(Dispatchers.Default) {
+                    val fallbackRaw = PromptCoachingEngine.generateOfflineVariants(request, frameworks.value)
+                    fallbackRaw.map { v ->
+                        PromptVariantOption(
+                            id = v.id,
+                            styleLabel = v.styleLabel,
+                            summary = v.summary,
+                            text = v.text,
+                            score = ScorerAndDiff.scorePrompt(v.text),
+                            wordCount = ScorerAndDiff.wordCount(v.text)
+                        )
+                    }
                 }
                 _studio.update {
                     it.copy(
                         isLoadingVariants = false,
                         variants = fallbackOpts,
-                        containsMemory = it.containsMemory || attached.isNotEmpty(),
                         errorMessage = "Live variants unavailable (${e.localizedMessage ?: "error"}). Showing offline variants instead."
                     )
                 }
@@ -1681,8 +1675,7 @@ class AppViewModel(
                 quickActionId = variant.id,
                 notice = "Loaded ${variant.styleLabel} variant for comparison.",
                 maskedPii = false,
-                saveHistory = settings.value.saveHistory,
-                usedMemory = false // set when the variants were generated
+                saveHistory = settings.value.saveHistory
             )
             _studio.update { it.copy(variants = emptyList()) }
         }
@@ -1791,6 +1784,18 @@ class AppViewModel(
 
     fun isEncryptedBackup(rawText: String): Boolean = repository.isEncryptedBackup(rawText)
 
+    suspend fun previewBackupImport(
+        rawText: String,
+        strategy: BackupConflictStrategy,
+        passphrase: String?
+    ): Result<BackupMergePreview> = try {
+        Result.success(repository.previewBackupImport(rawText, strategy, passphrase))
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+
     suspend fun importBackupJson(
         rawText: String,
         strategy: BackupConflictStrategy,
@@ -1816,7 +1821,6 @@ class AppViewModel(
     companion object {
         private const val TAG = "AppViewModel"
         private const val KEY_STUDIO_DRAFT = "draft_studio"
-        private const val KEY_STUDIO_MEMORY = "draft_studio_contains_memory"
         private const val KEY_EMAIL_INCOMING = "draft_email_incoming"
         private const val KEY_EMAIL_NOTES = "draft_email_notes"
         private const val KEY_EMAIL_OUTPUT = "draft_email_output"

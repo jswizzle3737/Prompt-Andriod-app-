@@ -11,6 +11,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -39,7 +41,6 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.BookmarkBorder
-import androidx.compose.material.icons.outlined.Cancel
 import androidx.compose.material.icons.outlined.Clear
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.ContentPaste
@@ -86,6 +87,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
@@ -226,7 +235,7 @@ fun StudioScreen(
         state.selectedProfileId, state.outputLanguage, state.attachedMemoryIds, frameworks
     ) { optionsSummary(state, frameworks) }
     val detailsExpanded = showResultDetails || state.diffViewMode != DiffViewMode.FINAL
-    val isSensitiveCopy = state.detectedSecrets.isNotEmpty() || state.lastMaskedPii || state.attachedMemoryIds.isNotEmpty() || state.containsMemory
+    val isSensitiveCopy = state.detectedSecrets.isNotEmpty() || state.lastMaskedPii || state.attachedMemoryIds.isNotEmpty()
 
     fun copyResult() {
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -240,20 +249,69 @@ fun StudioScreen(
         if (text.isBlank()) onToast("Clipboard is empty") else onDraftChange(text)
     }
 
-    Box(
+    fun cycleDiffMode() {
+        if (state.resultText.isBlank() || state.isStreaming || state.diffSegments.isEmpty()) return
+        val next = when (state.diffViewMode) {
+            DiffViewMode.FINAL -> DiffViewMode.INLINE
+            DiffViewMode.INLINE -> DiffViewMode.SIDE_BY_SIDE
+            DiffViewMode.SIDE_BY_SIDE -> DiffViewMode.FINAL
+        }
+        showResultDetails = next != DiffViewMode.FINAL
+        onSelectDiffViewMode(next)
+    }
+
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .imePadding(),
+            .imePadding()
+            .onPreviewKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                val mod = event.isCtrlPressed || event.isMetaPressed
+                when {
+                    event.key == Key.Escape && state.isOptimizing -> {
+                        onCancelStream()
+                        true
+                    }
+                    mod && event.key == Key.Enter && state.draft.isNotBlank() && !state.isOptimizing -> {
+                        onOptimize(null)
+                        true
+                    }
+                    mod && !event.isShiftPressed && event.key == Key.K && !state.isOptimizing -> {
+                        showOptions = !showOptions
+                        true
+                    }
+                    mod && !event.isShiftPressed && event.key == Key.S && (state.resultText.isNotBlank() || state.draft.isNotBlank()) -> {
+                        showSaveDialog = true
+                        true
+                    }
+                    mod && event.isShiftPressed && event.key == Key.C && state.resultText.isNotBlank() && !state.isStreaming -> {
+                        copyResult()
+                        true
+                    }
+                    mod && event.isShiftPressed && event.key == Key.D && state.resultText.isNotBlank() && !state.isStreaming -> {
+                        cycleDiffMode()
+                        true
+                    }
+                    mod && event.isShiftPressed && event.key == Key.F && state.resultText.isNotBlank() && !state.isStreaming -> {
+                        showFullScreenDiff = true
+                        true
+                    }
+                    mod && event.isShiftPressed && event.key == Key.V && state.draft.isNotBlank() && !state.isOptimizing -> {
+                        onGenerateVariants()
+                        true
+                    }
+                    mod && event.isShiftPressed && event.key == Key.Q && state.draft.isNotBlank() && !state.isOptimizing -> {
+                        onRequestClarify()
+                        true
+                    }
+                    else -> false
+                }
+            },
         contentAlignment = Alignment.TopCenter
     ) {
-        Column(
-            modifier = Modifier
-                .widthIn(max = 720.dp)
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = spacing.screen, vertical = spacing.gap),
-            verticalArrangement = Arrangement.spacedBy(spacing.gap)
-        ) {
+        val isExpandedLayout = maxWidth >= 840.dp
+
+        val inputPaneContent: @Composable ColumnScope.() -> Unit = {
             // One notice at a time, most important first.
             when {
                 state.detectedSecrets.isNotEmpty() -> NoticeBanner(
@@ -491,7 +549,9 @@ fun StudioScreen(
                     )
                 }
             }
+        }
 
+        val outputPaneContent: @Composable ColumnScope.() -> Unit = {
             AnimatedVisibility(visible = state.variants.isNotEmpty()) {
                 PromptVariantsCard(
                     variants = state.variants,
@@ -502,7 +562,7 @@ fun StudioScreen(
                             context = context,
                             label = "Prompt Variant (${variant.styleLabel})",
                             text = variant.text,
-                            isSensitive = state.detectedSecrets.isNotEmpty() || state.attachedMemoryIds.isNotEmpty() || state.containsMemory
+                            isSensitive = state.detectedSecrets.isNotEmpty() || state.attachedMemoryIds.isNotEmpty()
                         )
                         onToast("Copied ${variant.styleLabel} version")
                     },
@@ -608,6 +668,22 @@ fun StudioScreen(
                                     )
                                 }
                             }
+                        }
+
+                        if (isExpandedLayout && !state.isStreaming && state.diffSegments.isNotEmpty()) {
+                            DiffModeSelector(
+                                mode = state.diffViewMode,
+                                onSelectMode = { mode ->
+                                    showResultDetails = true
+                                    onSelectDiffViewMode(mode)
+                                }
+                            )
+                            DiffSummaryStrip(
+                                stats = state.diffStats,
+                                originalScore = state.originalScore?.score,
+                                optimizedScore = state.score?.score,
+                                onExpandFullScreen = { showFullScreenDiff = true }
+                            )
                         }
 
                         Surface(
@@ -722,7 +798,7 @@ fun StudioScreen(
 
                                 AnimatedVisibility(visible = detailsExpanded) {
                                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        if (state.diffSegments.isNotEmpty()) {
+                                        if (!isExpandedLayout && state.diffSegments.isNotEmpty()) {
                                             DiffModeSelector(
                                                 mode = state.diffViewMode,
                                                 onSelectMode = { mode ->
@@ -777,7 +853,54 @@ fun StudioScreen(
                 }
             }
 
-            Spacer(Modifier.height(spacing.gap))
+            if (isExpandedLayout && state.resultText.isEmpty() && state.variants.isEmpty() && state.errorMessage == null) {
+                PowerUserWorkspaceCard()
+            }
+        }
+
+        if (isExpandedLayout) {
+            Row(
+                modifier = Modifier
+                    .widthIn(max = 1360.dp)
+                    .fillMaxSize()
+                    .padding(horizontal = spacing.screen, vertical = spacing.gap)
+                    .testTag("studio_two_pane_layout"),
+                horizontalArrangement = Arrangement.spacedBy(spacing.gap)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(0.46f)
+                        .fillMaxHeight()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(spacing.gap)
+                ) {
+                    inputPaneContent()
+                    Spacer(Modifier.height(spacing.gap))
+                }
+                Column(
+                    modifier = Modifier
+                        .weight(0.54f)
+                        .fillMaxHeight()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(spacing.gap)
+                ) {
+                    outputPaneContent()
+                    Spacer(Modifier.height(spacing.gap))
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 720.dp)
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = spacing.screen, vertical = spacing.gap),
+                verticalArrangement = Arrangement.spacedBy(spacing.gap)
+            ) {
+                inputPaneContent()
+                outputPaneContent()
+                Spacer(Modifier.height(spacing.gap))
+            }
         }
     }
 
@@ -1353,15 +1476,235 @@ private fun ChipFlow(content: @Composable () -> Unit) {
 
 @Preview(showBackground = true, widthDp = 412, heightDp = 915, name = "StudioScreen Light")
 @Composable
-private fun StudioScreenPreview() {
+private fun StudioScreenLightPreview() {
     val previewSettings = AppSettings(colorMode = "light")
+    val previewProject = MemoryProject(id = "proj-1", name = "Android App")
+    val previewMemories = listOf(
+        MemoryEntry(
+            id = "mem-1",
+            projectId = previewProject.id,
+            title = "Tech Stack",
+            text = "Kotlin, Jetpack Compose, Room, DataStore, Material 3.",
+            type = "Preference",
+            isPrivate = false
+        )
+    )
     PromptOptimizerTheme(settings = previewSettings) {
         StudioScreen(
             state = StudioUiState(
-                draft = "Write a concise onboarding checklist for a new Android developer joining our team."
+                draft = "Write a concise onboarding checklist for a new Android developer joining our team.",
+                attachedMemoryIds = setOf("mem-1")
             ),
             settings = previewSettings,
-            frameworks = emptyList(),
+            frameworks = PromptEngine.DEFAULT_FRAMEWORKS,
+            attachableMemories = previewMemories,
+            memoryProjects = listOf(previewProject),
+            privateMemoryCount = 1,
+            smartShareBanner = null,
+            onDraftChange = {},
+            onRedactSecrets = {},
+            onClear = {},
+            onSelectFramework = {},
+            onSelectMode = {},
+            onSelectIntensity = {},
+            onSelectTargetProfile = {},
+            onSelectProfile = {},
+            onSelectOutputLanguage = {},
+            onResetOptions = {},
+            onSelectDiffViewMode = {},
+            onAcceptResult = {},
+            onRevertResult = {},
+            onSelectVersion = {},
+            onToggleMemory = {},
+            onOptimize = {},
+            onCancelStream = {},
+            onOfflineFallback = {},
+            onRunWorkflow = {},
+            onSaveToLibrary = { _, _ -> },
+            onSwitchShareToEmail = {},
+            onDismissShareBanner = {},
+            onAppendVoiceText = {},
+            onRequestClarify = {},
+            onSelectClarifyOption = { _, _ -> },
+            onClarifyCustomAnswerChange = { _, _ -> },
+            onApplyClarifyAndOptimize = {},
+            onDismissClarify = {},
+            onGenerateVariants = {},
+            onUseVariant = {},
+            onDismissVariants = {},
+            onApplyTraitFix = {},
+            onQuickAddAndAttachMemory = { _, _, _, _, _ -> },
+            onOpenMemory = {},
+            onToast = {}
+        )
+    }
+}
+
+@Composable
+private fun PowerUserWorkspaceCard() {
+    val ext = LocalExtendedColors.current
+    val spacing = LocalSpacing.current
+    val shortcuts = listOf(
+        "Ctrl + Enter" to "Optimize current draft",
+        "Ctrl + Shift + D" to "Cycle Final / Inline / Split diff",
+        "Ctrl + Shift + F" to "Expand full-screen diff",
+        "Ctrl + Shift + V" to "Generate 3 competing versions",
+        "Ctrl + Shift + Q" to "Ask clarifying questions",
+        "Ctrl + Shift + C" to "Copy optimized result",
+        "Ctrl + S" to "Save prompt to Library",
+        "Ctrl + K" to "Open framework & model options",
+        "Ctrl + 1–4" to "Switch workspace tabs"
+    )
+    Card(
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("studio_shortcuts_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(spacing.card),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Outlined.CompareArrows,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp)
+                )
+                Text(
+                    text = "Split Diff & Power Shortcuts",
+                    style = MaterialTheme.typography.titleMedium
+                )
+            }
+            Text(
+                text = "Optimize a draft on the left to inspect live word-level and side-by-side diffs, quality traits, and competing versions right here.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            shortcuts.forEach { (keys, desc) ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = desc,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = ext.sunken,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
+                        Text(
+                            text = keys,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Preview(showBackground = true, widthDp = 1024, heightDp = 720, name = "StudioScreen Tablet Two-Pane")
+@Composable
+private fun StudioScreenTabletPreview() {
+    val previewSettings = AppSettings(colorMode = "light")
+    val original = "Write a concise onboarding checklist for a new Android developer joining our team."
+    val sampleResult = "Role: Staff Android Engineer.\nTask: Create a Day-1 through Week-2 onboarding checklist for a new Android developer.\nFormat: Grouped markdown checklist with verification steps."
+    val diffSegs = ScorerAndDiff.computeWordDiff(original, sampleResult)
+    val diffStats = ScorerAndDiff.computeDiffStats(diffSegs)
+    val sideRows = ScorerAndDiff.computeSideBySideDiff(original, sampleResult)
+    PromptOptimizerTheme(settings = previewSettings) {
+        StudioScreen(
+            state = StudioUiState(
+                draft = original,
+                resultText = sampleResult,
+                originalDraftBeforeResult = original,
+                resolvedFrameworkId = "crispe",
+                resolvedFrameworkName = "CRISPE",
+                usedEngineLabel = "Offline",
+                score = ScorerAndDiff.scorePrompt(sampleResult, "crispe"),
+                originalScore = ScorerAndDiff.scorePrompt(original, "crispe"),
+                diffViewMode = DiffViewMode.SIDE_BY_SIDE,
+                diffSegments = diffSegs,
+                diffStats = diffStats,
+                sideBySideRows = sideRows
+            ),
+            settings = previewSettings,
+            frameworks = PromptEngine.DEFAULT_FRAMEWORKS,
+            attachableMemories = emptyList(),
+            memoryProjects = emptyList(),
+            privateMemoryCount = 0,
+            smartShareBanner = null,
+            onDraftChange = {},
+            onRedactSecrets = {},
+            onClear = {},
+            onSelectFramework = {},
+            onSelectMode = {},
+            onSelectIntensity = {},
+            onSelectTargetProfile = {},
+            onSelectProfile = {},
+            onSelectOutputLanguage = {},
+            onResetOptions = {},
+            onSelectDiffViewMode = {},
+            onAcceptResult = {},
+            onRevertResult = {},
+            onSelectVersion = {},
+            onToggleMemory = {},
+            onOptimize = {},
+            onCancelStream = {},
+            onOfflineFallback = {},
+            onRunWorkflow = {},
+            onSaveToLibrary = { _, _ -> },
+            onSwitchShareToEmail = {},
+            onDismissShareBanner = {},
+            onAppendVoiceText = {},
+            onRequestClarify = {},
+            onSelectClarifyOption = { _, _ -> },
+            onClarifyCustomAnswerChange = { _, _ -> },
+            onApplyClarifyAndOptimize = {},
+            onDismissClarify = {},
+            onGenerateVariants = {},
+            onUseVariant = {},
+            onDismissVariants = {},
+            onApplyTraitFix = {},
+            onQuickAddAndAttachMemory = { _, _, _, _, _ -> },
+            onOpenMemory = {},
+            onToast = {}
+        )
+    }
+}
+
+@Preview(showBackground = true, widthDp = 412, heightDp = 915, name = "StudioScreen Dark Result")
+@Composable
+private fun StudioScreenDarkPreview() {
+    val previewSettings = AppSettings(colorMode = "dark")
+    val sampleResult = "Role: Staff Android Engineer.\nTask: Create a Day-1 through Week-2 onboarding checklist for a new Android developer.\nFormat: Grouped markdown checklist with verification steps."
+    PromptOptimizerTheme(settings = previewSettings) {
+        StudioScreen(
+            state = StudioUiState(
+                draft = "Write a concise onboarding checklist for a new Android developer joining our team.",
+                resultText = sampleResult,
+                originalDraftBeforeResult = "Write a concise onboarding checklist for a new Android developer joining our team.",
+                resolvedFrameworkId = "crispe",
+                resolvedFrameworkName = "CRISPE",
+                score = ScorerAndDiff.scorePrompt(sampleResult, "crispe")
+            ),
+            settings = previewSettings,
+            frameworks = PromptEngine.DEFAULT_FRAMEWORKS,
             attachableMemories = emptyList(),
             memoryProjects = emptyList(),
             privateMemoryCount = 0,

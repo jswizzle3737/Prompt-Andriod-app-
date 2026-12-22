@@ -284,7 +284,7 @@ private fun DiffLegendItem(
             color = bgColor
         ) {
             Text(
-                text = if (strikethrough) "abc" else "abc",
+                text = "abc",
                 style = MaterialTheme.typography.labelSmall.copy(
                     textDecoration = if (strikethrough) TextDecoration.LineThrough else TextDecoration.None
                 ),

@@ -61,8 +61,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.domain.EmailEngine
 import com.example.domain.EmailTask
 import com.example.model.AppSettings
 import com.example.model.EmailStylePreset
@@ -74,6 +76,7 @@ import com.example.ui.components.copyToClipboard
 import com.example.ui.components.sharePlainText
 import com.example.ui.theme.LocalExtendedColors
 import com.example.ui.theme.LocalSpacing
+import com.example.ui.theme.PromptOptimizerTheme
 import com.example.viewmodel.EmailStudioUiState
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -515,5 +518,68 @@ fun EmailScreen(
 
             Spacer(Modifier.height(12.dp))
         }
+    }
+}
+
+@Preview(showBackground = true, widthDp = 412, heightDp = 915, name = "EmailScreen Light")
+@Composable
+private fun EmailScreenLightPreview() {
+    val previewSettings = AppSettings(colorMode = "light", emailEnabled = true)
+    PromptOptimizerTheme(settings = previewSettings) {
+        EmailScreen(
+            state = EmailStudioUiState(
+                incomingEmail = "Hi team, can we confirm the beta rollout timeline before Friday?",
+                notes = "Confirm rollout starts Monday at 10% and ramps to 100% by Thursday.",
+                draftOutput = "Hi all,\n\nYes—our beta rollout begins Monday at 10% and will ramp to 100% by Thursday pending crash-free checks.\n\nBest,"
+            ),
+            settings = previewSettings,
+            styles = EmailEngine.DEFAULT_STYLE_PRESETS,
+            smartShareBanner = null,
+            onSelectStyle = {},
+            onIncomingChange = {},
+            onNotesChange = {},
+            onDraftChange = {},
+            onSaveStyleInstructions = { _, _ -> },
+            onApplyLearnedTrait = {},
+            onRunTask = {},
+            onCancelStream = {},
+            onOfflineFallback = {},
+            onClear = {},
+            onSwitchShareToStudio = {},
+            onDismissShareBanner = {},
+            onAppendVoiceNotes = {},
+            onToast = {}
+        )
+    }
+}
+
+@Preview(showBackground = true, widthDp = 412, heightDp = 915, name = "EmailScreen Dark")
+@Composable
+private fun EmailScreenDarkPreview() {
+    val previewSettings = AppSettings(colorMode = "dark", emailEnabled = true)
+    PromptOptimizerTheme(settings = previewSettings) {
+        EmailScreen(
+            state = EmailStudioUiState(
+                incomingEmail = "Could you share a brief summary of the accessibility fixes?",
+                draftOutput = ""
+            ),
+            settings = previewSettings,
+            styles = EmailEngine.DEFAULT_STYLE_PRESETS,
+            smartShareBanner = null,
+            onSelectStyle = {},
+            onIncomingChange = {},
+            onNotesChange = {},
+            onDraftChange = {},
+            onSaveStyleInstructions = { _, _ -> },
+            onApplyLearnedTrait = {},
+            onRunTask = {},
+            onCancelStream = {},
+            onOfflineFallback = {},
+            onClear = {},
+            onSwitchShareToStudio = {},
+            onDismissShareBanner = {},
+            onAppendVoiceNotes = {},
+            onToast = {}
+        )
     }
 }

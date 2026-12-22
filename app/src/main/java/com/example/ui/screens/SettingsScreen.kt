@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -32,22 +31,19 @@ import androidx.compose.material.icons.outlined.CloudQueue
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.automirrored.outlined.HelpOutline
-import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Palette
-import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Upload
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
-import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -80,7 +76,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.BackupCategoryPreview
+import com.example.data.BackupMergePreview
 import com.example.data.ImportSummary
+import com.example.domain.PromptEngine
 import com.example.model.AppSettings
 import com.example.model.BackupConflictStrategy
 import com.example.model.EngineType
@@ -151,6 +150,7 @@ fun SettingsScreen(
     onResetFrameworks: () -> Unit,
     onExportBackupJson: suspend (passphrase: String?) -> String,
     onIsEncryptedBackup: (rawText: String) -> Boolean,
+    onPreviewBackupJson: suspend (rawText: String, strategy: BackupConflictStrategy, passphrase: String?) -> Result<BackupMergePreview>,
     onImportBackupJson: suspend (rawText: String, strategy: BackupConflictStrategy, passphrase: String?) -> Result<ImportSummary>,
     onOpenInsights: () -> Unit,
     onOpenOnboarding: () -> Unit,
@@ -663,11 +663,33 @@ fun SettingsScreen(
         )
     }
 
-    // Import Conflict Resolution + Optional Passphrase Unlock Dialog
+    // Import Smart Merge Preview + Conflict Resolution + Optional Passphrase Unlock Dialog
     pendingImportRaw?.let { raw ->
-        var selectedStrategy by remember { mutableStateOf(BackupConflictStrategy.SKIP) }
-        var passphrase by remember { mutableStateOf("") }
-        var importError by remember { mutableStateOf<String?>(null) }
+        var selectedStrategy by remember(raw) { mutableStateOf(BackupConflictStrategy.SKIP) }
+        var passphrase by remember(raw) { mutableStateOf("") }
+        var unlockedPassphrase by remember(raw) { mutableStateOf<String?>(null) }
+        var mergePreview by remember(raw) { mutableStateOf<BackupMergePreview?>(null) }
+        var isLoadingPreview by remember(raw) { mutableStateOf(false) }
+        var importError by remember(raw) { mutableStateOf<String?>(null) }
+
+        LaunchedEffect(raw, selectedStrategy, unlockedPassphrase, pendingImportEncrypted) {
+            if (pendingImportEncrypted && unlockedPassphrase == null) {
+                mergePreview = null
+                return@LaunchedEffect
+            }
+            isLoadingPreview = true
+            importError = null
+            onPreviewBackupJson(raw, selectedStrategy, unlockedPassphrase)
+                .onSuccess { preview ->
+                    mergePreview = preview
+                    isLoadingPreview = false
+                }
+                .onFailure { err ->
+                    mergePreview = null
+                    isLoadingPreview = false
+                    importError = err.message ?: "Could not preview backup. Check file format or passphrase."
+                }
+        }
 
         AlertDialog(
             onDismissRequest = { pendingImportRaw = null },
@@ -686,9 +708,119 @@ fun SettingsScreen(
                         SecretField(
                             value = passphrase,
                             label = "Decryption passphrase",
-                            onValueChange = { passphrase = it; importError = null },
+                            onValueChange = {
+                                passphrase = it
+                                importError = null
+                            },
                             noun = "passphrase"
                         )
+                        OutlinedButton(
+                            onClick = { unlockedPassphrase = passphrase.ifBlank { null } },
+                            enabled = passphrase.isNotBlank() && !isLoadingPreview,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("backup_unlock_preview_button")
+                        ) {
+                            Text(if (mergePreview != null) "Refresh Merge Preview" else "Unlock & Preview Merge")
+                        }
+                    }
+
+                    if (isLoadingPreview) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Text(
+                                text = "Analyzing backup against your local library…",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    mergePreview?.let { preview ->
+                        Surface(
+                            shape = MaterialTheme.shapes.medium,
+                            color = ext.sunken,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("backup_merge_preview_card")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Smart merge preview (v${preview.schemaVersion})",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                if (preview.totalIncoming == 0) {
+                                    Text(
+                                        text = "No importable items found in this file.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                } else {
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        if (preview.totalNew > 0) {
+                                            MergePreviewPill("+${preview.totalNew} new", ext.successSoft, ext.success)
+                                        }
+                                        if (preview.totalOverwrites > 0) {
+                                            MergePreviewPill("${preview.totalOverwrites} overwrite", ext.warningSoft, ext.warning)
+                                        }
+                                        if (preview.totalDuplicates > 0) {
+                                            MergePreviewPill("${preview.totalDuplicates} keep both", ext.accentSoft, ext.accentFg)
+                                        }
+                                        if (preview.totalSkipped > 0) {
+                                            MergePreviewPill(
+                                                "${preview.totalSkipped} skip",
+                                                MaterialTheme.colorScheme.surfaceVariant,
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+
+                                    preview.categories.forEach { cat ->
+                                        val breakdown = buildList {
+                                            if (cat.newCount > 0) add("+${cat.newCount} new")
+                                            if (cat.overwriteCount > 0) add("${cat.overwriteCount} replace")
+                                            if (cat.duplicateCount > 0) add("${cat.duplicateCount} copy")
+                                            if (cat.skippedCount > 0) add("${cat.skippedCount} skip")
+                                        }.joinToString(" · ")
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = cat.label,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                            Text(
+                                                text = breakdown,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+
+                                    if (preview.conflictingPromptTitles.isNotEmpty()) {
+                                        Text(
+                                            text = "Matching prompts: ${preview.conflictingPromptTitles.joinToString(", ")}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     Text("If an imported item matches an existing entry:", style = MaterialTheme.typography.labelLarge)
@@ -724,6 +856,7 @@ fun SettingsScreen(
             },
             confirmButton = {
                 Button(
+                    enabled = !isLoadingPreview && (!pendingImportEncrypted || passphrase.isNotBlank()),
                     onClick = {
                         scope.launch {
                             onImportBackupJson(raw, selectedStrategy, passphrase.ifBlank { null })
@@ -738,7 +871,12 @@ fun SettingsScreen(
                                 }
                         }
                     }
-                ) { Text("Import") }
+                ) {
+                    val label = mergePreview?.let { p ->
+                        if (p.totalWillImport > 0) "Import (${p.totalWillImport})" else "Import"
+                    } ?: "Import"
+                    Text(label)
+                }
             },
             dismissButton = {
                 TextButton(onClick = { pendingImportRaw = null }) { Text("Cancel") }
@@ -1029,15 +1167,35 @@ private fun ThemeOptionCard(spec: PromptThemeSpec, selected: Boolean, onClick: (
 }
 
 
+@Composable
+private fun MergePreviewPill(
+    text: String,
+    containerColor: androidx.compose.ui.graphics.Color,
+    contentColor: androidx.compose.ui.graphics.Color
+) {
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = containerColor
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = contentColor,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+        )
+    }
+}
+
 @Preview(showBackground = true, widthDp = 412, heightDp = 915, name = "SettingsScreen Light")
 @Composable
-private fun SettingsScreenPreview() {
+private fun SettingsScreenLightPreview() {
     val previewSettings = AppSettings(colorMode = "light")
     PromptOptimizerTheme(settings = previewSettings) {
         SettingsScreen(
             settings = previewSettings,
             apiKeys = ProviderApiKeys(),
-            frameworks = emptyList(),
+            frameworks = PromptEngine.DEFAULT_FRAMEWORKS,
             connectionTestStatus = null,
             memoryProjectCount = 2,
             memoryNoteCount = 5,
@@ -1061,6 +1219,65 @@ private fun SettingsScreenPreview() {
             onResetFrameworks = {},
             onExportBackupJson = { "{}" },
             onIsEncryptedBackup = { false },
+            onPreviewBackupJson = { _, _, _ ->
+                Result.success(
+                    BackupMergePreview(
+                        schemaVersion = 2,
+                        categories = listOf(BackupCategoryPreview("Prompts", 3, 0, 0, 1))
+                    )
+                )
+            },
+            onImportBackupJson = { _, _, _ ->
+                Result.success(ImportSummary(0, 0, 0, 0, 0, 0, 0))
+            },
+            onOpenInsights = {},
+            onOpenOnboarding = {},
+            onRateAndReview = {},
+            onToast = {}
+        )
+    }
+}
+
+@Preview(showBackground = true, widthDp = 412, heightDp = 915, name = "SettingsScreen Dark")
+@Composable
+private fun SettingsScreenDarkPreview() {
+    val previewSettings = AppSettings(colorMode = "dark", emailEnabled = true)
+    PromptOptimizerTheme(settings = previewSettings) {
+        SettingsScreen(
+            settings = previewSettings,
+            apiKeys = ProviderApiKeys(),
+            frameworks = PromptEngine.DEFAULT_FRAMEWORKS,
+            connectionTestStatus = "Connected (42 ms)",
+            memoryProjectCount = 3,
+            memoryNoteCount = 8,
+            onSelectTheme = {},
+            onSelectColorMode = {},
+            onSelectFontStyle = {},
+            onSelectFontScale = {},
+            onToggleCompactSpacing = {},
+            onToggleEmail = {},
+            onOpenMemory = {},
+            onOpenStarterPacks = {},
+            onSelectEngine = {},
+            onSaveProviderAndKeys = { _, _ -> },
+            onTestConnection = { _, _, _ -> },
+            onToggleSaveHistory = {},
+            onToggleMaskPii = {},
+            onToggleSecureMemoryScreen = {},
+            onClearHistory = {},
+            onSaveFramework = {},
+            onDeleteFramework = {},
+            onResetFrameworks = {},
+            onExportBackupJson = { "{}" },
+            onIsEncryptedBackup = { false },
+            onPreviewBackupJson = { _, _, _ ->
+                Result.success(
+                    BackupMergePreview(
+                        schemaVersion = 2,
+                        categories = listOf(BackupCategoryPreview("Prompts", 3, 0, 0, 1))
+                    )
+                )
+            },
             onImportBackupJson = { _, _, _ ->
                 Result.success(ImportSummary(0, 0, 0, 0, 0, 0, 0))
             },

@@ -1,7 +1,6 @@
 package com.example.domain
 
 import com.example.model.HistoryEntry
-import com.example.model.LibraryEntry
 import com.example.model.OptimizationIntensity
 import com.example.model.PromptFramework
 import kotlinx.serialization.json.Json

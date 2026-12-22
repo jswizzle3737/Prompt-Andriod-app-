@@ -46,6 +46,30 @@ data class ImportSummary(
     val skippedCount: Int
 )
 
+data class BackupCategoryPreview(
+    val label: String,
+    val newCount: Int,
+    val overwriteCount: Int,
+    val duplicateCount: Int,
+    val skippedCount: Int
+) {
+    val incomingCount: Int get() = newCount + overwriteCount + duplicateCount + skippedCount
+    val willImportCount: Int get() = newCount + overwriteCount + duplicateCount
+}
+
+data class BackupMergePreview(
+    val schemaVersion: Int,
+    val categories: List<BackupCategoryPreview>,
+    val conflictingPromptTitles: List<String> = emptyList()
+) {
+    val totalIncoming: Int get() = categories.sumOf { it.incomingCount }
+    val totalNew: Int get() = categories.sumOf { it.newCount }
+    val totalOverwrites: Int get() = categories.sumOf { it.overwriteCount }
+    val totalDuplicates: Int get() = categories.sumOf { it.duplicateCount }
+    val totalSkipped: Int get() = categories.sumOf { it.skippedCount }
+    val totalWillImport: Int get() = categories.sumOf { it.willImportCount }
+}
+
 object BackupManager {
 
     private val json = Json {
@@ -206,5 +230,92 @@ object BackupManager {
             BackupConflictStrategy.OVERWRITE -> incomingId
             BackupConflictStrategy.KEEP_BOTH -> "${incomingId}_${UUID.randomUUID().toString().take(6)}"
         }
+    }
+
+    /**
+     * Pure dry-run analyzer that previews exactly how many entries will be added,
+     * overwritten, duplicated, or skipped before touching Room.
+     */
+    fun previewMerge(
+        bundle: BackupBundleV2,
+        existingLibraryIds: Set<String>,
+        existingProjectIds: Set<String>,
+        existingMemoryIds: Set<String>,
+        existingFrameworkIds: Set<String>,
+        existingStyleIds: Set<String>,
+        existingHistoryIds: Set<String>,
+        strategy: BackupConflictStrategy
+    ): BackupMergePreview {
+        fun countCategory(
+            label: String,
+            ids: List<String>,
+            existing: Set<String>
+        ): BackupCategoryPreview {
+            var newCount = 0
+            var overwriteCount = 0
+            var duplicateCount = 0
+            var skippedCount = 0
+            for (id in ids) {
+                if (id !in existing) {
+                    newCount++
+                } else {
+                    when (strategy) {
+                        BackupConflictStrategy.SKIP -> skippedCount++
+                        BackupConflictStrategy.OVERWRITE -> overwriteCount++
+                        BackupConflictStrategy.KEEP_BOTH -> duplicateCount++
+                    }
+                }
+            }
+            return BackupCategoryPreview(label, newCount, overwriteCount, duplicateCount, skippedCount)
+        }
+
+        val conflictingTitles = bundle.library
+            .filter { it.id in existingLibraryIds }
+            .map { it.title.ifBlank { PromptEngine.deriveTitle(it.text) } }
+            .distinct()
+            .take(5)
+
+        val libraryPreview = countCategory("Prompts", bundle.library.map { it.id }, existingLibraryIds)
+
+        val projectPreview = countCategory("Projects", bundle.memoryProjects.map { it.id }, existingProjectIds)
+        val availableProjectIds = existingProjectIds + bundle.memoryProjects.map { it.id }
+
+        var memNew = 0
+        var memOverwrite = 0
+        var memDuplicate = 0
+        var memSkipped = 0
+        for (mem in bundle.memoryEntries) {
+            if (mem.projectId !in availableProjectIds) {
+                memSkipped++
+            } else if (mem.id !in existingMemoryIds) {
+                memNew++
+            } else {
+                when (strategy) {
+                    BackupConflictStrategy.SKIP -> memSkipped++
+                    BackupConflictStrategy.OVERWRITE -> memOverwrite++
+                    BackupConflictStrategy.KEEP_BOTH -> memDuplicate++
+                }
+            }
+        }
+        val memoryPreview = BackupCategoryPreview("Memories", memNew, memOverwrite, memDuplicate, memSkipped)
+
+        val frameworkPreview = countCategory("Structures", bundle.frameworks.map { it.id }, existingFrameworkIds)
+        val stylePreview = countCategory("Email styles", bundle.emailStyles.map { it.id }, existingStyleIds)
+        val historyPreview = countCategory("History", bundle.history.map { it.id }, existingHistoryIds)
+
+        val categories = listOf(
+            libraryPreview,
+            projectPreview,
+            memoryPreview,
+            frameworkPreview,
+            stylePreview,
+            historyPreview
+        ).filter { it.incomingCount > 0 }
+
+        return BackupMergePreview(
+            schemaVersion = bundle.schemaVersion,
+            categories = categories,
+            conflictingPromptTitles = conflictingTitles
+        )
     }
 }

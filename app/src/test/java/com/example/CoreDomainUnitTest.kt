@@ -1,6 +1,7 @@
 package com.example
 
 import com.example.model.withRetiredModelsReplaced
+import com.example.data.BackupBundleV2
 import com.example.data.BackupManager
 import com.example.data.db.PromptDatabase
 import com.example.domain.DiffOp
@@ -10,6 +11,9 @@ import com.example.domain.PromptEngine
 import com.example.domain.ScorerAndDiff
 import com.example.domain.SecretsGuard
 import com.example.model.BackupConflictStrategy
+import com.example.model.LibraryEntry
+import com.example.model.MemoryEntry
+import com.example.model.MemoryProject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -245,5 +249,64 @@ class CoreDomainUnitTest {
         assertEquals(com.example.domain.LineDiffKind.UNCHANGED, rows[0].kind)
         assertEquals(com.example.domain.LineDiffKind.MODIFIED, rows[1].kind)
         assertEquals(com.example.domain.LineDiffKind.UNCHANGED, rows[2].kind)
+    }
+
+    @Test
+    fun backupManager_previewMerge_reportsNewConflictsOrphansAndStrategies() {
+        val bundle = BackupBundleV2(
+            library = listOf(
+                LibraryEntry(id = "lib-existing", title = "Code Review", text = "Updated body"),
+                LibraryEntry(id = "lib-new", title = "Release Notes", text = "New body")
+            ),
+            memoryProjects = listOf(
+                MemoryProject(id = "proj-1", name = "Android")
+            ),
+            memoryEntries = listOf(
+                MemoryEntry(id = "mem-valid", projectId = "proj-1", title = "Stack", text = "Kotlin"),
+                MemoryEntry(id = "mem-orphan", projectId = "missing-proj", title = "Orphan", text = "Unlinked")
+            )
+        )
+
+        val skipPreview = BackupManager.previewMerge(
+            bundle = bundle,
+            existingLibraryIds = setOf("lib-existing"),
+            existingProjectIds = emptySet(),
+            existingMemoryIds = emptySet(),
+            existingFrameworkIds = emptySet(),
+            existingStyleIds = emptySet(),
+            existingHistoryIds = emptySet(),
+            strategy = BackupConflictStrategy.SKIP
+        )
+        assertEquals(3, skipPreview.totalNew)
+        assertEquals(2, skipPreview.totalSkipped) // lib-existing + mem-orphan
+        assertEquals(0, skipPreview.totalOverwrites)
+        assertEquals(listOf("Code Review"), skipPreview.conflictingPromptTitles)
+
+        val overwritePreview = BackupManager.previewMerge(
+            bundle = bundle,
+            existingLibraryIds = setOf("lib-existing"),
+            existingProjectIds = emptySet(),
+            existingMemoryIds = emptySet(),
+            existingFrameworkIds = emptySet(),
+            existingStyleIds = emptySet(),
+            existingHistoryIds = emptySet(),
+            strategy = BackupConflictStrategy.OVERWRITE
+        )
+        assertEquals(1, overwritePreview.totalOverwrites)
+        assertEquals(1, overwritePreview.totalSkipped) // only mem-orphan skipped
+        assertEquals(4, overwritePreview.totalWillImport)
+
+        val keepBothPreview = BackupManager.previewMerge(
+            bundle = bundle,
+            existingLibraryIds = setOf("lib-existing"),
+            existingProjectIds = emptySet(),
+            existingMemoryIds = emptySet(),
+            existingFrameworkIds = emptySet(),
+            existingStyleIds = emptySet(),
+            existingHistoryIds = emptySet(),
+            strategy = BackupConflictStrategy.KEEP_BOTH
+        )
+        assertEquals(1, keepBothPreview.totalDuplicates)
+        assertEquals(4, keepBothPreview.totalWillImport)
     }
 }

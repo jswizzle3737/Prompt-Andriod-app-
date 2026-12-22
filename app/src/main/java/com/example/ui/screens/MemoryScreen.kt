@@ -58,13 +58,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.model.AppSettings
 import com.example.model.MemoryEntry
 import com.example.model.MemoryProject
 import com.example.ui.components.SecureWindowEffect
 import com.example.ui.theme.LocalExtendedColors
 import com.example.ui.theme.LocalSpacing
+import com.example.ui.theme.PromptOptimizerTheme
 
 private val MEMORY_TYPES = listOf(
     "Note", "Instruction", "Preference", "Decision", "Task",
@@ -562,6 +565,76 @@ fun MemoryScreen(
             dismissButton = {
                 TextButton(onClick = { deletingMemory = null }) { Text("Cancel") }
             }
+        )
+    }
+}
+
+@Preview(showBackground = true, widthDp = 412, heightDp = 915, name = "MemoryScreen Light")
+@Composable
+private fun MemoryScreenLightPreview() {
+    val projects = listOf(
+        MemoryProject(id = "p-1", name = "Android App"),
+        MemoryProject(id = "p-2", name = "Product Launch")
+    )
+    val memories = listOf(
+        MemoryEntry(
+            id = "m-1",
+            projectId = "p-1",
+            title = "Architecture Stack",
+            text = "Kotlin, Jetpack Compose Material 3, Room FTS4, DataStore Preferences, local-first.",
+            type = "Preference",
+            isPrivate = false
+        ),
+        MemoryEntry(
+            id = "m-2",
+            projectId = "p-1",
+            title = "Release Signing Notes",
+            text = "Upload keystore lives in CI secrets only; never bundle credentials in source.",
+            type = "Decision",
+            isPrivate = true
+        )
+    )
+    PromptOptimizerTheme(settings = AppSettings(colorMode = "light")) {
+        MemoryScreen(
+            projects = projects,
+            allMemories = memories,
+            filteredMemories = memories,
+            selectedProjectId = "p-1",
+            searchQuery = "",
+            attachedMemoryIds = setOf("m-1"),
+            secureScreenEnabled = false,
+            onSelectProject = {},
+            onSearchChange = {},
+            onCreateProject = { _, _, _ -> },
+            onDeleteProject = {},
+            onAddMemory = { _, _, _, _, _, _, _ -> },
+            onTogglePrivacy = {},
+            onToggleAttach = {},
+            onDeleteMemory = {}
+        )
+    }
+}
+
+@Preview(showBackground = true, widthDp = 412, heightDp = 915, name = "MemoryScreen Dark")
+@Composable
+private fun MemoryScreenDarkPreview() {
+    PromptOptimizerTheme(settings = AppSettings(colorMode = "dark")) {
+        MemoryScreen(
+            projects = emptyList(),
+            allMemories = emptyList(),
+            filteredMemories = emptyList(),
+            selectedProjectId = "",
+            searchQuery = "",
+            attachedMemoryIds = emptySet(),
+            secureScreenEnabled = false,
+            onSelectProject = {},
+            onSearchChange = {},
+            onCreateProject = { _, _, _ -> },
+            onDeleteProject = {},
+            onAddMemory = { _, _, _, _, _, _, _ -> },
+            onTogglePrivacy = {},
+            onToggleAttach = {},
+            onDeleteMemory = {}
         )
     }
 }

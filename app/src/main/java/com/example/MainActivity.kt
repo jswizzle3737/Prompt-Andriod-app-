@@ -5,7 +5,6 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.PrimaryTabRow
@@ -17,7 +16,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import com.example.model.HistoryEntry
 import com.example.ui.screens.HistoryList
 import kotlinx.coroutines.launch
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -57,9 +55,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -307,7 +311,29 @@ private fun PromptOptimizerShell(
 
     PromptOptimizerTheme(settings = settings) {
         val ext = LocalExtendedColors.current
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .onPreviewKeyEvent { event ->
+                    if (event.type == KeyEventType.KeyDown && (event.isCtrlPressed || event.isMetaPressed)) {
+                        val targetIndex = when (event.key) {
+                            Key.One -> 0
+                            Key.Two -> 1
+                            Key.Three -> 2
+                            Key.Four -> 3
+                            else -> -1
+                        }
+                        if (targetIndex in tabs.indices) {
+                            navigateToTab(tabs[targetIndex].route)
+                            true
+                        } else {
+                            false
+                        }
+                    } else {
+                        false
+                    }
+                }
+        ) {
         val useNavRail = maxWidth >= 600.dp
 
         Scaffold(
@@ -568,6 +594,7 @@ private fun PromptOptimizerShell(
                                 onResetFrameworks = viewModel::resetDefaultFrameworks,
                                 onExportBackupJson = viewModel::exportBackupJson,
                                 onIsEncryptedBackup = viewModel::isEncryptedBackup,
+                                onPreviewBackupJson = viewModel::previewBackupImport,
                                 onImportBackupJson = viewModel::importBackupJson,
                                 onOpenInsights = { showAnalytics = true },
                                 onOpenOnboarding = { showOnboarding = true },

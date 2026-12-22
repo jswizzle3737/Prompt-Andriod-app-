@@ -194,56 +194,6 @@ class AppViewModelConcurrencyTest {
     }
 
     @Test
-    fun `results built with notes stay private after detaching and skip history`() = runBlocking {
-        repository.initialize()
-        val project = repository.getOrCreateDefaultProject("General").getOrThrow()
-        val mem = repository.addMemoryEntry(
-            projectId = project.id,
-            title = "Brand Voice",
-            text = "Keep tone crisp and avoid marketing buzzwords.",
-            type = "Note",
-            isPrivate = false
-        ).getOrThrow()
-        val vm = createVm()
-        val collector = launch { vm.memories.collect { } }
-        waitUntil { vm.memories.value.isNotEmpty() }
-        vm.updateDraft("Write a product launch announcement for our new CLI tool.")
-
-        // Without notes: history is recorded.
-        vm.runWorkflow("brief")
-        waitUntil { vm.studio.value.resultText.isNotBlank() && !vm.studio.value.isOptimizing }
-        assertFalse(vm.studio.value.containsMemory)
-        waitUntil { repository.history.first().size == 1 }
-
-        // With a note: flagged, still flagged after detaching, and not added to history.
-        vm.toggleAttachedMemory(mem.id)
-        vm.runWorkflow("brief")
-        waitUntil { vm.studio.value.versions.size == 3 && !vm.studio.value.isOptimizing }
-        vm.toggleAttachedMemory(mem.id)
-        assertTrue(vm.studio.value.attachedMemoryIds.isEmpty())
-        assertTrue(vm.studio.value.containsMemory)
-        delay(200)
-        assertEquals(1, repository.history.first().size)
-
-        // Accepted draft keeps the flag across process death (fresh VM, same DB).
-        vm.acceptOptimizedResult()
-        delay(800) // draft save is debounced 450ms
-        val restoredStore = ViewModelStore()
-        val restored = ViewModelProvider(restoredStore, object : ViewModelProvider.Factory {
-            @Suppress("UNCHECKED_CAST")
-            override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                AppViewModel(repository, SavedStateHandle()) as T
-        })[AppViewModel::class.java]
-        waitUntil { restored.studio.value.draft.isNotBlank() }
-        assertTrue(restored.studio.value.containsMemory)
-        restoredStore.clear()
-
-        vm.clearStudio()
-        assertFalse(vm.studio.value.containsMemory)
-        collector.cancelAndJoin()
-    }
-
-    @Test
     fun `concurrent quickAddAndAttachMemory calls succeed without duplicate project error`() = runBlocking {
         repository.initialize()
         val vm = createVm()
@@ -321,5 +271,48 @@ class AppViewModelConcurrencyTest {
         // Verify valid failure still returns Result.failure rather than throwing
         val badResult = vm.importBackupJson("not valid json", BackupConflictStrategy.SKIP, null)
         assertTrue(badResult.isFailure)
+    }
+
+    @Test
+    fun `previewBackupImport analyzes conflicts without mutating Room`() = runBlocking {
+        repository.initialize()
+        val existing = repository.saveLibraryEntry(title = "Existing Prompt", text = "Original text")
+        val exported = repository.exportBackupJson(passphrase = null)
+
+        val vm = createVm()
+        val skipPreview = vm.previewBackupImport(exported, BackupConflictStrategy.SKIP, null).getOrThrow()
+        assertTrue(skipPreview.totalSkipped >= 1)
+        assertTrue(skipPreview.conflictingPromptTitles.contains("Existing Prompt"))
+
+        val overwritePreview = vm.previewBackupImport(exported, BackupConflictStrategy.OVERWRITE, null).getOrThrow()
+        assertTrue(overwritePreview.totalOverwrites >= 1)
+
+        // Confirm dry-run preview did not modify existing library entries
+        val libAfterPreview = repository.library.first()
+        assertEquals(1, libAfterPreview.size)
+        assertEquals(existing.id, libAfterPreview.single().id)
+    }
+
+    @Test
+    fun `selectVersion recomputes diff and score off main thread`() = runBlocking {
+        repository.initialize()
+        val vm = createVm()
+        delay(100)
+
+        vm.updateDraft("Explain Kotlin Flow backpressure clearly.")
+        vm.runOptimize(quickActionId = null)
+        waitUntil { vm.studio.value.versions.size == 1 && !vm.studio.value.isOptimizing }
+
+        vm.runOptimize(quickActionId = "shorter")
+        waitUntil { vm.studio.value.versions.size == 2 && !vm.studio.value.isOptimizing }
+
+        vm.selectVersion(0)
+        waitUntil {
+            vm.studio.value.activeVersionIndex == 0 &&
+                vm.studio.value.resultText == vm.studio.value.versions[0].text &&
+                vm.studio.value.diffSegments.isNotEmpty()
+        }
+        assertEquals(0, vm.studio.value.activeVersionIndex)
+        assertTrue(vm.studio.value.sideBySideRows.isNotEmpty())
     }
 }

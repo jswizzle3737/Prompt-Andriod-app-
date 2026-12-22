@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -64,6 +63,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -72,6 +72,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.data.PromptRepository
 import com.example.domain.PromptEngine
+import com.example.model.AppSettings
 import com.example.model.EngineType
 import com.example.ui.components.copyToClipboard
 import com.example.ui.theme.LocalExtendedColors
@@ -446,5 +447,56 @@ private fun ProcessTextSheet(
                 }
             }
         }
+    }
+}
+
+@Preview(showBackground = true, widthDp = 412, heightDp = 640, name = "ProcessTextSheet Light")
+@Composable
+private fun ProcessTextSheetLightPreview() {
+    val previewSettings = AppSettings(colorMode = "light", emailEnabled = true)
+    PromptOptimizerTheme(settings = previewSettings) {
+        ProcessTextSheet(
+            state = ProcessTextUiState(
+                selectedText = "Summarize our Q3 Android crash reduction goals for leadership.",
+                settings = previewSettings,
+                settingsLoaded = true,
+                frameworks = PromptEngine.DEFAULT_FRAMEWORKS,
+                outputText = "Role: Staff Android Engineer.\nTask: Summarize Q3 crash-free session goals for engineering leadership in 3 concise bullets with target metrics."
+            ),
+            isReadOnly = false,
+            onSetEmailMode = {},
+            onSelectFramework = {},
+            onRunLocalInstant = {},
+            onRunTransform = {},
+            onCancel = {},
+            onReplaceInPlace = {},
+            onDismiss = {}
+        )
+    }
+}
+
+@Preview(showBackground = true, widthDp = 412, heightDp = 640, name = "ProcessTextSheet Dark")
+@Composable
+private fun ProcessTextSheetDarkPreview() {
+    val previewSettings = AppSettings(colorMode = "dark", emailEnabled = true)
+    PromptOptimizerTheme(settings = previewSettings) {
+        ProcessTextSheet(
+            state = ProcessTextUiState(
+                selectedText = "Hi Alex, can we move Thursday's design review to Friday morning?",
+                settings = previewSettings,
+                settingsLoaded = true,
+                frameworks = PromptEngine.DEFAULT_FRAMEWORKS,
+                isEmailMode = true,
+                outputText = "Hi Alex,\n\nFriday morning works well for the design review. I will send an updated calendar invite shortly.\n\nBest,"
+            ),
+            isReadOnly = true,
+            onSetEmailMode = {},
+            onSelectFramework = {},
+            onRunLocalInstant = {},
+            onRunTransform = {},
+            onCancel = {},
+            onReplaceInPlace = {},
+            onDismiss = {}
+        )
     }
 }

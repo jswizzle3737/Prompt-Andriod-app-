@@ -37,12 +37,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.example.domain.DiffViewMode
 import com.example.domain.ScorerAndDiff
+import com.example.model.AppSettings
 import com.example.model.HistoryEntry
 import com.example.ui.components.FullScreenDiffDialog
 import com.example.ui.theme.LocalSpacing
+import com.example.ui.theme.PromptOptimizerTheme
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -199,5 +202,50 @@ fun EmptyState(
             Spacer(Modifier.height(16.dp))
             action()
         }
+    }
+}
+
+@Preview(showBackground = true, widthDp = 412, heightDp = 720, name = "HistoryList Light")
+@Composable
+private fun HistoryListLightPreview() {
+    PromptOptimizerTheme(settings = AppSettings(colorMode = "light")) {
+        HistoryList(
+            history = listOf(
+                HistoryEntry(
+                    id = "hist-1",
+                    original = "Write a test plan for offline sync.",
+                    optimized = "Role: QA Lead.\nTask: Draft an offline sync test matrix covering conflict resolution, retry backoff, and cold-start recovery.",
+                    frameworkId = "crispe",
+                    frameworkName = "CRISPE",
+                    engineId = "offline",
+                    score = 91
+                ),
+                HistoryEntry(
+                    id = "hist-2",
+                    original = "Explain Kotlin StateFlow vs SharedFlow.",
+                    optimized = "Compare StateFlow and SharedFlow in Kotlin Coroutines with a concise table and Compose lifecycle collection guidance.",
+                    frameworkId = "concise",
+                    frameworkName = "Concise",
+                    engineId = "offline",
+                    score = 86
+                )
+            ),
+            onReuse = {},
+            onCopy = {},
+            onClear = {}
+        )
+    }
+}
+
+@Preview(showBackground = true, widthDp = 412, heightDp = 720, name = "HistoryList Dark Empty")
+@Composable
+private fun HistoryListDarkEmptyPreview() {
+    PromptOptimizerTheme(settings = AppSettings(colorMode = "dark")) {
+        HistoryList(
+            history = emptyList(),
+            onReuse = {},
+            onCopy = {},
+            onClear = {}
+        )
     }
 }

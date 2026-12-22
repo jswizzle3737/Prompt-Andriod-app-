@@ -1,0 +1,17 @@
+{
+  "name": "promptoptimizer-companion",
+  "version": "3.2.1",
+  "private": true,
+  "type": "module",
+  "description": "Local-first web companion server for PromptOptimizer",
+  "scripts": {
+    "dev": "node server.js",
+    "start": "node server.js",
+    "build": "node --check server.js && node --check public/app.js",
+    "lint": "node --check server.js && node --check public/app.js",
+    "test": "node --test server.test.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2"
+  }
+}
