@@ -1,0 +1,37 @@
+{
+  "features": [
+    {
+      "id": "F-04",
+      "name": "Custom Multi-Step Workflow Builder, Offline Chained Runner, and BackupBundleV2 Merge Sync",
+      "description": "Multi-step prompt workflow builder and editor, offline sequential pipeline execution with score boost, word-level diffing, and Android BackupBundleV2 merge preview sync.",
+      "acceptance_criteria": [
+        {
+          "id": "AC-01",
+          "description": "Multi-step workflow creation and editing with reorderable steps (up to 6 steps) supported in both Android Compose UI (WorkflowBuilderDialog) and Web Companion (promptcraft_workflows).",
+          "passes": true
+        },
+        {
+          "id": "AC-02",
+          "description": "Offline deterministic chained execution pipeline (runWorkflowOffline / applyQuickActionOffline) that passes text sequentially through configured quick-action steps and raises quality score.",
+          "passes": true
+        },
+        {
+          "id": "AC-03",
+          "description": "Word-level diff viewer computing insertions, deletions, and unchanged stats across workflow before/after drafts.",
+          "passes": true
+        },
+        {
+          "id": "AC-04",
+          "description": "Smart JSON backup import merge preview (previewBundleMerge) and collision-free merging (mergeBundles) for BackupBundleV2 without overwriting existing library entries or workflows unless replace mode is chosen.",
+          "passes": true
+        },
+        {
+          "id": "AC-05",
+          "description": "All automated tests pass with zero regressions, and dev server serves live UI with verified DOM interactions.",
+          "passes": true
+        }
+      ],
+      "passes": true
+    }
+  ]
+}

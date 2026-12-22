@@ -1,0 +1,32 @@
+# Milestone Progress: Feature ID [F-04]
+
+## 1. Pre-flight & Tooling Checks
+- Working directory: /app/applet
+- Git: Local git repository initialized and tracking cleanly
+- Runtime: Node.js (Companion server) & Android Jetpack Compose codebase
+- Test runners: node --test (server.test.js & workflow-engine.test.js)
+
+## 2. Baseline Test Suite
+- Test baseline executed: 6 passed, 0 failed, 0 skipped.
+- Baseline status: PASSING.
+
+## 3. Scope & Acceptance Criteria (Feature F-04)
+- F-04: Custom Multi-Step Workflow Builder, Offline Chained Runner, and BackupBundleV2 Merge Sync
+  - AC-01 (PASS): Multi-step workflow creation and editing with reorderable steps (up to 6 steps) in Android Compose UI (WorkflowBuilderDialog) and Web Companion (promptcraft_workflows).
+  - AC-02 (PASS): Offline deterministic chained execution pipeline (runWorkflowOffline / applyQuickActionOffline) passes text sequentially through quick-action steps and raises quality score (verified: score 41 -> 96, +55 points).
+  - AC-03 (PASS): Word-level diff viewer computing insertions, deletions, and unchanged stats across workflow drafts (+78 added, -6 removed, 14 kept).
+  - AC-04 (PASS): Smart JSON backup import merge preview (previewBundleMerge) and collision-free merging (mergeBundles) for BackupBundleV2 without overwriting existing library entries or workflows.
+  - AC-05 (PASS): All automated tests pass with zero regressions, and dev server serves live UI verified via Playwright DOM snapshots and assertions.
+
+## 4. Verification & Browser DOM Validation
+- Created custom workflow "Executive Launch Brief" (3 steps: Improve -> Professional -> Legal review).
+- Executed offline workflow pipeline on sample draft; verified quality score increase from 41 to 96.
+- Word-level diff verified with inline insertion/deletion rendering.
+- Saved optimized prompt to Library and pinned for Android Home Screen Widget (Favorite tag added).
+- Tested JSON backup import with sample file; verified non-blocking smart merge preview panel, metrics (+2 new, 0 conflicts), and successful merge without data loss.
+- Browser viewport captured at `.playwright-cli/milestone-workflows-verified.png`.
+
+## 5. Next-Session Handoff Notes
+- Android Compose implementation is synchronized with Web Companion data models via `BackupBundleV2` (schemaVersion 2).
+- Both Android `WorkflowBuilderDialog` and Web Companion workflow engine support up to 6 reorderable passes.
+- To export bundle for Android device: Click "Export v2 JSON" in the companion web UI, then in the Android app go to Settings -> Backup -> Import.
