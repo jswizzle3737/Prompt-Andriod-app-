@@ -64,7 +64,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.PromptRepository
 import com.example.domain.PromptEngine
-import com.example.domain.SecretsGuard
 import com.example.model.AppSettings
 import com.example.model.LibraryEntry
 import com.example.ui.components.copyToClipboard
@@ -156,7 +155,7 @@ private fun QuickLibrarySheetContent(
             context = context,
             label = label,
             text = text,
-            isSensitive = SecretsGuard.hasCredentials(text)
+            isSensitive = true // saved prompts can hold note text
         )
         Toast.makeText(context, "Copied \"$label\"", Toast.LENGTH_SHORT).show()
         onDismiss()

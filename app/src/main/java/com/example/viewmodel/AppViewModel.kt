@@ -75,6 +75,8 @@ data class StudioUiState(
     val selectedProfileId: String = "",
     val outputLanguage: String = "Auto",
     val attachedMemoryIds: Set<String> = emptySet(),
+    // Sticky until Clear: a result or accepted draft may hold note text even after notes are detached.
+    val containsMemory: Boolean = false,
     val isOptimizing: Boolean = false,
     val isStreaming: Boolean = false,
     val resultText: String = "",
@@ -458,6 +460,7 @@ class AppViewModel(
                 activeVersionIndex = -1,
                 detectedSecrets = emptyList(),
                 lastMaskedPii = false,
+                containsMemory = false,
                 canFallbackOffline = false,
                 pendingFallbackQuickActionId = null,
                 statusNotice = null,
@@ -714,7 +717,8 @@ class AppViewModel(
                     quickActionId = quickActionId,
                     notice = if (forceOffline) "Generated instantly with offline ${fw.name} template." else null,
                     maskedPii = false,
-                    saveHistory = currentSettings.saveHistory
+                    saveHistory = currentSettings.saveHistory,
+                    usedMemory = attached.isNotEmpty()
                 )
                 return@launch
             }
@@ -765,7 +769,8 @@ class AppViewModel(
                                 quickActionId = quickActionId,
                                 notice = maskNote,
                                 maskedPii = event.maskedPii,
-                                saveHistory = currentSettings.saveHistory
+                                saveHistory = currentSettings.saveHistory,
+                                usedMemory = attached.isNotEmpty()
                             )
                         }
                         is StreamEvent.Error -> {
@@ -810,9 +815,11 @@ class AppViewModel(
         quickActionId: String?,
         notice: String?,
         maskedPii: Boolean,
-        saveHistory: Boolean
+        saveHistory: Boolean,
+        usedMemory: Boolean
     ) {
         val state = _studio.value
+        val containsMemory = state.containsMemory || usedMemory
         val metrics = withContext(Dispatchers.Default) {
             val signals = if (engineLabel.startsWith("Offline")) PromptEngine.analyzePromptSignals(originalDraft) else null
             val sc = ScorerAndDiff.scorePrompt(outputText, resolvedFw.id)
@@ -868,13 +875,15 @@ class AppViewModel(
                 versions = updatedVersions,
                 activeVersionIndex = updatedVersions.lastIndex,
                 lastMaskedPii = maskedPii,
+                containsMemory = containsMemory,
                 canFallbackOffline = false,
                 errorMessage = null,
                 statusNotice = notice
             )
         }
 
-        if (saveHistory) {
+        // Note text must not outlive its note in History.
+        if (saveHistory && !containsMemory) {
             repository.recordHistory(
                 original = originalDraft,
                 optimized = outputText,
@@ -928,7 +937,8 @@ class AppViewModel(
                 quickActionId = workflow.name,
                 notice = "Completed workflow: ${workflow.steps.joinToString(" → ")}",
                 maskedPii = false,
-                saveHistory = settings.value.saveHistory
+                saveHistory = settings.value.saveHistory,
+                usedMemory = attached.isNotEmpty()
             )
         }
     }
@@ -1605,6 +1615,7 @@ class AppViewModel(
                     it.copy(
                         isLoadingVariants = false,
                         variants = options,
+                        containsMemory = it.containsMemory || attached.isNotEmpty(),
                         statusNotice = if (liveError != null) {
                             "${engine.label} unavailable ($liveError). Showing offline variants."
                         } else {
@@ -1631,6 +1642,7 @@ class AppViewModel(
                     it.copy(
                         isLoadingVariants = false,
                         variants = fallbackOpts,
+                        containsMemory = it.containsMemory || attached.isNotEmpty(),
                         errorMessage = "Live variants unavailable (${e.localizedMessage ?: "error"}). Showing offline variants instead."
                     )
                 }
@@ -1656,7 +1668,8 @@ class AppViewModel(
                 quickActionId = variant.id,
                 notice = "Loaded ${variant.styleLabel} variant for comparison.",
                 maskedPii = false,
-                saveHistory = settings.value.saveHistory
+                saveHistory = settings.value.saveHistory,
+                usedMemory = false // set when the variants were generated
             )
             _studio.update { it.copy(variants = emptyList()) }
         }

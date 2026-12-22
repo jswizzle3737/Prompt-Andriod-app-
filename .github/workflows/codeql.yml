@@ -45,8 +45,9 @@ jobs:
         include:
         - language: actions
           build-mode: none
-        - language: java-kotlin
-          build-mode: manual
+        # shortcut: java-kotlin is off because CodeQL supports Kotlin only below 2.4.30 and this app
+        # uses 2.5.0. Re-add `- language: java-kotlin` / `build-mode: manual` once CodeQL supports it;
+        # the manual JDK 21 build steps below are kept for that.
         - language: javascript-typescript
           build-mode: none
         - language: ruby

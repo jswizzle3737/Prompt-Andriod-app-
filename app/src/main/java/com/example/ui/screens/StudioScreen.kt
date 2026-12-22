@@ -226,7 +226,7 @@ fun StudioScreen(
         state.selectedProfileId, state.outputLanguage, state.attachedMemoryIds, frameworks
     ) { optionsSummary(state, frameworks) }
     val detailsExpanded = showResultDetails || state.diffViewMode != DiffViewMode.FINAL
-    val isSensitiveCopy = state.detectedSecrets.isNotEmpty() || state.lastMaskedPii || state.attachedMemoryIds.isNotEmpty()
+    val isSensitiveCopy = state.detectedSecrets.isNotEmpty() || state.lastMaskedPii || state.attachedMemoryIds.isNotEmpty() || state.containsMemory
 
     fun copyResult() {
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -502,7 +502,7 @@ fun StudioScreen(
                             context = context,
                             label = "Prompt Variant (${variant.styleLabel})",
                             text = variant.text,
-                            isSensitive = state.detectedSecrets.isNotEmpty() || state.attachedMemoryIds.isNotEmpty()
+                            isSensitive = state.detectedSecrets.isNotEmpty() || state.attachedMemoryIds.isNotEmpty() || state.containsMemory
                         )
                         onToast("Copied ${variant.styleLabel} version")
                     },

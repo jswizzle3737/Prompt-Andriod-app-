@@ -66,7 +66,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.domain.PromptEngine
-import com.example.domain.SecretsGuard
 import com.example.model.LibraryEntry
 import com.example.ui.components.copyToClipboard
 import com.example.ui.theme.LocalExtendedColors
@@ -327,8 +326,8 @@ fun LibraryScreen(
                                         }
                                         TextButton(onClick = {
                                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            val sensitive = SecretsGuard.hasCredentials(entry.text)
-                                            copyToClipboard(context, entry.title, entry.text, isSensitive = sensitive)
+                                            // Saved prompts can hold note text; always hide the clipboard preview.
+                                            copyToClipboard(context, entry.title, entry.text, isSensitive = true)
                                             onToast("Copied prompt")
                                         }) {
                                             Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -401,8 +400,7 @@ fun LibraryScreen(
             onResetValues = { onClearTemplateVars(entry.id) },
             onCopyFilled = { filled ->
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                val sensitive = SecretsGuard.hasCredentials(filled)
-                copyToClipboard(context, entry.title, filled, isSensitive = sensitive)
+                copyToClipboard(context, entry.title, filled, isSensitive = true)
                 onToast("Copied filled template")
                 fillingTemplateEntry = null
             },
