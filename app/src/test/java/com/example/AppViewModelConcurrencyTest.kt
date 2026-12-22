@@ -10,6 +10,7 @@ import com.example.domain.StarterPromptPack
 import com.example.domain.StarterPromptTemplate
 import com.example.model.AppSettings
 import com.example.model.BackupConflictStrategy
+import com.example.model.EngineType
 import com.example.model.PromptWorkflow
 import com.example.viewmodel.AppViewModel
 import androidx.lifecycle.ViewModel
@@ -301,11 +302,11 @@ class AppViewModelConcurrencyTest {
         delay(100)
 
         vm.updateDraft("Explain Kotlin Flow backpressure clearly.")
-        vm.runOptimize(quickActionId = null)
-        waitUntil { vm.studio.value.versions.size == 1 && !vm.studio.value.isOptimizing }
+        vm.runOptimize(quickActionId = null)  // versions = Original + this run
+        waitUntil { vm.studio.value.versions.size == 2 && !vm.studio.value.isOptimizing }
 
         vm.runOptimize(quickActionId = "shorter")
-        waitUntil { vm.studio.value.versions.size == 2 && !vm.studio.value.isOptimizing }
+        waitUntil { vm.studio.value.versions.size == 3 && !vm.studio.value.isOptimizing }
 
         vm.selectVersion(0)
         waitUntil {
@@ -350,6 +351,88 @@ class AppViewModelConcurrencyTest {
         assertEquals(1, summary.workflowsImported)
         waitUntil { vm.workflows.value.any { it.id == "wf-exec-brief" } }
 
+        collector.cancelAndJoin()
+    }
+
+    @Test
+    fun `clarify answers reach the optimized prompt`() = runBlocking {
+        val vm = createVm()
+        delay(100)
+        vm.updateDraft("help me write a post")
+        vm.requestClarifyingQuestions()
+        waitUntil { vm.studio.value.clarifyingQuestions.isNotEmpty() }
+        vm.updateClarifyCustomAnswer(vm.studio.value.clarifyingQuestions.first().id, "for beekeepers in Ohio")
+        vm.applyClarifyAndOptimize()
+
+        waitUntil { vm.studio.value.resultText.isNotBlank() && !vm.studio.value.isOptimizing }
+        assertTrue(vm.studio.value.resultText.contains("for beekeepers in Ohio"))
+    }
+
+    @Test
+    fun `loading text over existing work clears the old result and can be undone`() = runBlocking {
+        val vm = createVm()
+        delay(100)
+        vm.updateDraft("my unsaved prompt")
+        vm.runOptimize()
+        waitUntil { vm.studio.value.resultText.isNotBlank() && !vm.studio.value.isOptimizing }
+        val oldResult = vm.studio.value.resultText
+
+        vm.loadTextIntoStudio("from library")
+        assertEquals("from library", vm.studio.value.draft)
+        assertEquals("", vm.studio.value.resultText)
+        assertTrue(vm.draftReplaced.value)
+
+        vm.undoClearStudio()
+        assertEquals("my unsaved prompt", vm.studio.value.draft)
+        assertEquals(oldResult, vm.studio.value.resultText)
+    }
+
+    @Test
+    fun `cold start share keeps the saved draft available to undo`() = runBlocking {
+        repository.saveDraft("draft_studio", "yesterday's draft")
+        val vm = createVm()
+        vm.handleIncomingShare("shared words")
+        waitUntil { vm.studio.value.draft == "shared words" }
+
+        vm.undoClearStudio()
+        assertEquals("yesterday's draft", vm.studio.value.draft)
+    }
+
+    @Test
+    fun `version list keeps Original and unique numbers past the cap`() = runBlocking {
+        val vm = createVm()
+        delay(100)
+        vm.updateDraft("Explain Kotlin Flow")
+        repeat(15) {
+            vm.runOptimize()
+            waitUntil { !vm.studio.value.isOptimizing && vm.studio.value.versions.lastOrNull()?.index == it + 1 }
+        }
+        val versions = vm.studio.value.versions
+        assertEquals(13, versions.size)
+        assertEquals("Original", versions.first().label)
+        assertEquals(versions.size, versions.map { it.index }.toSet().size)
+    }
+
+    @Test
+    fun `failed online run keeps the previous result and passes the instruction to the offline fallback`() = runBlocking {
+        val vm = createVm()
+        val collector = launch { vm.settings.collect { } }
+        delay(100)
+        vm.updateDraft("Explain Kotlin Flow")
+        vm.runOptimize()
+        waitUntil { vm.studio.value.resultText.isNotBlank() && !vm.studio.value.isOptimizing }
+        val before = vm.studio.value
+
+        // No API key is set, so the request fails before any network call.
+        repository.updateSettings { it.copy(engineId = EngineType.OPENAI.id) }
+        waitUntil { vm.settings.value.engineId == EngineType.OPENAI.id }
+        vm.runOptimize(customInstruction = "Mention cold flows")
+        waitUntil { vm.studio.value.canFallbackOffline }
+        assertEquals(before.resultText, vm.studio.value.resultText)
+        assertEquals(before.score, vm.studio.value.score)
+
+        vm.runOfflineFallback()
+        waitUntil { vm.studio.value.resultText.contains("Mention cold flows") }
         collector.cancelAndJoin()
     }
 }

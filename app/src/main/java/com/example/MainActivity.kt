@@ -135,7 +135,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        captureIncomingIntent(intent)
+        // A recreated activity (rotation, dark mode) keeps its old intent; reading it again would overwrite the draft.
+        if (savedInstanceState == null) captureIncomingIntent(intent)
 
         setContent {
             val pendingShare by incomingShareFlow.collectAsStateWithLifecycle()
@@ -223,6 +224,7 @@ private fun PromptOptimizerShell(
     val smartShareBanner by viewModel.smartShareBanner.collectAsStateWithLifecycle()
     val pendingNavRoute by viewModel.pendingNavRoute.collectAsStateWithLifecycle()
     val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
+    val draftReplaced by viewModel.draftReplaced.collectAsStateWithLifecycle()
     val pendingInAppReview by viewModel.pendingInAppReview.collectAsStateWithLifecycle()
     val analytics by viewModel.analytics.collectAsStateWithLifecycle()
 
@@ -293,16 +295,25 @@ private fun PromptOptimizerShell(
     val currentTab = tabs.find { currentDestination?.hasRoute(it.route::class) == true }
     val scope = rememberCoroutineScope()
     val clearedMessage = stringResource(R.string.cleared_prompt)
+    val replacedMessage = stringResource(R.string.replaced_prompt)
     val undoLabel = stringResource(R.string.action_undo)
     val reviewUnavailableMessage = stringResource(R.string.settings_rate_review_unavailable)
 
+    suspend fun offerStudioUndo(message: String) {
+        snackbarHostState.currentSnackbarData?.dismiss()
+        val result = snackbarHostState.showSnackbar(message, actionLabel = undoLabel, duration = SnackbarDuration.Short)
+        if (result == SnackbarResult.ActionPerformed) viewModel.undoClearStudio()
+    }
+
     fun clearStudioWithUndo() {
         viewModel.clearStudio()
-        scope.launch {
-            snackbarHostState.currentSnackbarData?.dismiss()
-            val result = snackbarHostState.showSnackbar(clearedMessage, actionLabel = undoLabel, duration = SnackbarDuration.Short)
-            if (result == SnackbarResult.ActionPerformed) viewModel.undoClearStudio()
-        }
+        scope.launch { offerStudioUndo(clearedMessage) }
+    }
+
+    LaunchedEffect(draftReplaced) {
+        if (!draftReplaced) return@LaunchedEffect
+        viewModel.consumeDraftReplaced()
+        scope.launch { offerStudioUndo(replacedMessage) }
     }
 
     // Turning Email off while looking at it would leave a screen with no tab.

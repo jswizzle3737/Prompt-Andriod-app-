@@ -21,6 +21,7 @@
     <string name="action_new_prompt">New prompt</string>
     <string name="action_undo">Undo</string>
     <string name="cleared_prompt">Prompt cleared</string>
+    <string name="replaced_prompt">Your last prompt was replaced</string>
     <string name="diff_mode_final">Final</string>
     <string name="diff_mode_inline">Inline</string>
     <string name="diff_mode_split">Split</string>

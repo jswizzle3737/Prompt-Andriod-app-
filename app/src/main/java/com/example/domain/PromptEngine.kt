@@ -377,17 +377,16 @@ object PromptEngine {
 
         val actionDirectives = when (actionId) {
             "professional", "friendly", "technical" -> ACTION_INSTRUCTIONS[actionId]
-            "custom" -> request.customInstruction.trim().take(1000)
-            else -> null
+            else -> request.customInstruction.trim().take(1000)
         }
 
         val finalParts = buildList {
             if (actionId in setOf("professional", "friendly", "custom", "technical")) {
                 add(trimmed)
-                actionDirectives?.takeIf { it.isNotBlank() }?.let { add("### Guidance\n$it") }
             } else {
                 add(generated)
             }
+            actionDirectives?.takeIf { it.isNotBlank() }?.let { add("### Guidance\n$it") }
             activeProfile?.instructions?.takeIf { it.isNotBlank() }?.let {
                 add("### Profile (${activeProfile.name})\n$it")
             }
@@ -433,11 +432,13 @@ object PromptEngine {
             target?.systemGuidance?.let { add(it) }
             profile?.instructions?.let { add("Profile (${profile.name}): $it") }
             request.quickActionId?.let { id ->
-                val inst = if (id == "custom") request.customInstruction.trim() else ACTION_INSTRUCTIONS[id]
-                if (!inst.isNullOrBlank()) add("Action instruction: $inst")
+                ACTION_INSTRUCTIONS[id]?.takeIf { it.isNotBlank() }?.let { add("Action instruction: $it") }
+            }
+            if (request.customInstruction.isNotBlank()) {
+                add("Apply everything inside <extra_instructions> to the rewrite. Never copy the tags into it.")
             }
             if (request.outputLanguage != "Auto") {
-                add("Use ${request.outputLanguage} for the rewritten prompt.")
+                add("The rewritten prompt must ask the AI to answer in ${request.outputLanguage}.")
             } else {
                 add("Preserve the original language unless the user explicitly requests a change.")
             }
@@ -447,6 +448,10 @@ object PromptEngine {
 
         val userMessage = buildString {
             append(trimmed)
+            // Typed by the user, so it goes here (not the system prompt) where the privacy filter masks it.
+            request.customInstruction.trim().takeIf { it.isNotEmpty() }?.let {
+                append("\n\n<extra_instructions>\n$it\n</extra_instructions>")
+            }
             if (request.attachedMemories.isNotEmpty()) {
                 append("\n\n<project_memory>\n")
                 request.attachedMemories.take(3).forEach { mem ->
